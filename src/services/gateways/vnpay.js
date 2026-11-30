@@ -3,7 +3,7 @@ const crypto = require("crypto");
 // Provider VNPay (sandbox). Interface chung: key/label/isConfigured/makeTxnRef/createPaymentUrl/parseReturn.
 // Đọc cấu hình VNPay từ biến môi trường
 const cfg = () => ({
-  url: process.env.VNP_URL || "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html",
+  url: process.env.VNP_URL || "https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html",
   tmnCode: process.env.VNP_TMN_CODE,
   hashSecret: process.env.VNP_HASH_SECRET,
 });
@@ -51,6 +51,7 @@ const isConfigured = () => {
 // Tạo URL thanh toán VNPay (ký tham số rồi ghép query)
 const createPaymentUrl = async ({ amount, txnRef, orderInfo, ipAddr, returnUrl }) => {
   const { url, tmnCode, hashSecret } = cfg();
+  const now = new Date();
   let params = {
     vnp_Version: "2.1.0",
     vnp_Command: "pay",
@@ -63,7 +64,9 @@ const createPaymentUrl = async ({ amount, txnRef, orderInfo, ipAddr, returnUrl }
     vnp_Amount: amount * 100, // VNPay tính đơn vị x100
     vnp_ReturnUrl: returnUrl,
     vnp_IpAddr: ipAddr,
-    vnp_CreateDate: formatVnpDate(new Date()),
+    vnp_CreateDate: formatVnpDate(now),
+    // Link hết hạn sau 15' — khớp TTL nhả giao dịch pending ở payment.service.
+    vnp_ExpireDate: formatVnpDate(new Date(now.getTime() + 15 * 60 * 1000)),
   };
   params = sortObject(params);
   params.vnp_SecureHash = sign(params, hashSecret);

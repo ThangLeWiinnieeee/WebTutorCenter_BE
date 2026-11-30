@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 const { PAYMENT_STATUS, PAYMENT_PROVIDERS } = require("../constants/payment");
 
-// Một lần gia sư thanh toán phí nhận lớp qua cổng VNPay. Mỗi lần bấm thanh toán tạo 1 bản ghi
+// Một lần gia sư thanh toán phí nhận lớp qua cổng (VNPay/MoMo/ZaloPay). Mỗi lần bấm thanh toán tạo 1 bản ghi
 // → làm lịch sử hóa đơn cho gia sư (thất bại rồi trả lại thì có nhiều bản ghi cho cùng 1 lớp).
 const paymentSchema = new mongoose.Schema(
   {
@@ -41,13 +41,13 @@ const paymentSchema = new mongoose.Schema(
       default: PAYMENT_STATUS.PENDING,
       index: true,
     },
-    // Mã tham chiếu giao dịch gửi sang VNPay (vnp_TxnRef) — duy nhất để đối soát khi cổng trả về
+    // Mã tham chiếu giao dịch gửi sang cổng (vnp_TxnRef / orderId / app_trans_id) — duy nhất để đối soát khi cổng trả về
     txnRef: {
       type: String,
       required: true,
       unique: true,
     },
-    // Mã kết quả VNPay trả về (vnp_ResponseCode); "00" = thành công
+    // Mã kết quả cổng trả về; "expired" = hệ thống tự nhả do quá hạn
     gatewayResponseCode: {
       type: String,
       default: null,
