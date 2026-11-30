@@ -15,6 +15,11 @@ const { PaymentMapper } = require("../mappers");
 const { buildPagination } = require("../utils/pagination");
 const { withTransaction } = require("../utils/transaction");
 
+// Giao dịch pending quá TTL coi như bị bỏ dở (link cổng đã hết hạn: VNPay 15', ZaloPay 15').
+// ponytail: hết hạn "lười" ngay lúc gia sư bấm thanh toán lại thay vì chạy cron — chỉ chỗ này cần nhả pending.
+const PENDING_TTL_MS = 30 * 60 * 1000;
+const EXPIRED_CODE = "expired";
+
 // Lấy danh sách cổng thanh toán đã cấu hình để gia sư chọn.
 const getAvailableProviders = () => listProviders().filter((p) => p.configured);
 
@@ -46,6 +51,12 @@ const initiateClassFeePayment = async (userId, applicationId, { providerKey, ipA
   if (!amount || amount <= 0) {
     throw new AppError(MESSAGE.PAYMENT_INVALID_AMOUNT, HTTP_STATUS.BAD_REQUEST);
   }
+
+  await paymentRepository.expireStalePending(
+    application._id,
+    new Date(Date.now() - PENDING_TTL_MS),
+    EXPIRED_CODE,
+  );
 
   const txnRef = provider.makeTxnRef(new mongoose.Types.ObjectId().toString());
   let payment;
@@ -108,7 +119,10 @@ const handleReturn = async (providerKey, query) => {
     if (!payment) return { status: "failed", classCode: null };
 
     const classCode = payment.classId?.classCode || "";
-    if (payment.status !== PAYMENT_STATUS.PENDING) {
+    // Giao dịch bị nhả do quá hạn nhưng cổng vẫn báo về (trả tiền sát giờ) → vẫn ghi nhận kết quả thật.
+    const expiredButReturned =
+      payment.status === PAYMENT_STATUS.FAILED && payment.gatewayResponseCode === EXPIRED_CODE;
+    if (payment.status !== PAYMENT_STATUS.PENDING && !expiredButReturned) {
       return {
         status: payment.status === PAYMENT_STATUS.SUCCESS ? "success" : "failed",
         classCode,
@@ -120,7 +134,7 @@ const handleReturn = async (providerKey, query) => {
     const nextStatus = paidOk ? PAYMENT_STATUS.SUCCESS : PAYMENT_STATUS.FAILED;
     const updatedPayment = await paymentRepository.transitionStatus(
       payment._id,
-      PAYMENT_STATUS.PENDING,
+      payment.status,
       {
         $set: {
           status: nextStatus,

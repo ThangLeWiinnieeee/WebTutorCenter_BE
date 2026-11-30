@@ -25,10 +25,11 @@ const initiateClassFee = async (req, res, next) => {
   try {
     const providerKey = req.body.provider;
     const base = `${req.protocol}://${req.get("host")}/api/payments/${providerKey}`;
-    const rawIp = req.headers["x-forwarded-for"] || req.socket?.remoteAddress || req.ip || "127.0.0.1";
+    // req.ip đã tôn trọng "trust proxy" (không tin X-Forwarded-For giả); bỏ tiền tố "::ffff:" cho cổng nhận IPv4.
+    const ipAddr = String(req.ip || "127.0.0.1").replace(/^::ffff:/, "");
     const result = await paymentService.initiateClassFeePayment(req.user.id, req.body.applicationId, {
       providerKey,
-      ipAddr: String(rawIp).split(",")[0].trim(),
+      ipAddr,
       returnUrl: `${base}/return`,
       ipnUrl: `${base}/ipn`,
     });
