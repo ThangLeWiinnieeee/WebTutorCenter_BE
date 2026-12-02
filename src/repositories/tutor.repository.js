@@ -15,6 +15,11 @@ const findByUserId = async (userId) => {
   return await Tutor.findOne({ userId });
 };
 
+// "Khoá" hồ sơ gia sư trong transaction bằng một lần ghi: 2 transaction cùng ghi 1 doc thì 1 bên
+// dính WriteConflict và được withTransaction chạy lại → dùng để tuần tự hoá thao tác theo gia sư.
+const lockForUpdate = async (id, { session } = {}) =>
+  Tutor.updateOne({ _id: id }, { $set: { updatedAt: new Date() } }, { session, timestamps: false });
+
 // Tìm hồ sơ gia sư theo id (kèm thông tin người dùng)
 const findById = async (id, { session } = {}) => {
   return await Tutor.findById(id).session(session || null).populate("userId", POPULATE_USER);
@@ -385,6 +390,7 @@ const aggregateCountByDay = async (since) => {
 module.exports = {
   aggregateCountByDay,
   findByUserId,
+  lockForUpdate,
   findApprovedForReviewAdmin,
   findTopTutorsThisMonth,
   findById,

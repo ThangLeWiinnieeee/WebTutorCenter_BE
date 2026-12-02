@@ -108,6 +108,28 @@ const findActiveSessionByTutorId = async (tutorId, { session } = {}) =>
     status: { $in: OPEN_SESSION_STATUSES },
   }).session(session || null);
 
+// Buổi còn mở nhưng đã quá hạn (chờ xác nhận quá 30', hoặc đang học quá `maxOpenMs`).
+// Dùng cho job quét định kỳ + trang admin, để không phụ thuộc việc có người mở màn điểm danh.
+const findOverdueOpenSessions = async (now, maxOpenMs, { limit = 500 } = {}) =>
+  AttendanceSession.find({
+    $or: [
+      {
+        status: ATTENDANCE_SESSION_STATUS.WAITING_CHECKIN_CONFIRMATION,
+        checkInExpireAt: { $lte: now },
+      },
+      {
+        status: ATTENDANCE_SESSION_STATUS.WAITING_CHECKOUT_CONFIRMATION,
+        checkOutExpireAt: { $lte: now },
+      },
+      {
+        status: ATTENDANCE_SESSION_STATUS.IN_PROGRESS,
+        confirmedCheckInAt: { $lte: new Date(now.getTime() - maxOpenMs) },
+      },
+    ],
+  })
+    .sort({ updatedAt: 1 })
+    .limit(limit);
+
 const findOpenSessionByPeriodId = async (periodId, { session } = {}) =>
   populateSessionQuery(
     AttendanceSession.findOne({
@@ -233,6 +255,7 @@ module.exports = {
   countSessionsByPeriodId,
   findMaxSessionNumberByPeriodId,
   findActiveSessionByTutorId,
+  findOverdueOpenSessions,
   findOpenSessionByPeriodId,
   transitionSessionStatus,
   updateSessionById,

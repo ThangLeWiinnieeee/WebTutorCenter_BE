@@ -19,15 +19,9 @@ const sessionsQuerySchema = Joi.object({
     .default("all"),
 });
 
-const checkInBodySchema = Joi.object({
-  photoUrl: Joi.string().uri().optional(),
-  note: Joi.string().trim().max(500).allow("").optional(),
-});
-
-const checkOutBodySchema = Joi.object({
-  photoUrl: Joi.string().uri().optional(),
-  note: Joi.string().trim().max(500).allow("").optional(),
-});
+// Ảnh bắt buộc là file upload (field "photo"); KHÔNG nhận URL từ client để chống dùng lại ảnh cũ.
+const checkInBodySchema = Joi.object({});
+const checkOutBodySchema = Joi.object({});
 
 const rejectSessionSchema = Joi.object({
   reason: Joi.string().trim().min(5).max(500).required().messages({

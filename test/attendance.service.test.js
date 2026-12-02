@@ -209,7 +209,7 @@ test("AT11: gia sư không thể Check-in lớp B khi đang có buổi IN_PROGRE
     await assert.rejects(
       () =>
         attendanceService.checkInSession("tutor-user-1", "cls-B", {
-          photoUrl: "https://example.com/checkin.jpg",
+          file: { buffer: Buffer.from("img"), mimetype: "image/jpeg" },
         }),
       (err) => err.message === MESSAGE.ATTENDANCE_ALREADY_IN_PROGRESS && err.statusCode === 409
     );
@@ -414,5 +414,89 @@ test("AT23: Admin duyệt thay học viên quên xác nhận -> VALID, lưu admi
     attendanceRepository.updateSessionById = originals.updateSessionById;
     attendanceRepository.recomputePeriodStats = originals.recomputePeriodStats;
     outboxService.enqueueNotification = originals.enqueueNotification;
+  }
+});
+
+test("Check-in/Check-out bắt buộc file ảnh upload, không nhận photoUrl từ client", async () => {
+  for (const call of [
+    () => attendanceService.checkInSession("tutor-user-1", "cls-1", { photoUrl: "https://x/old.jpg" }),
+    () => attendanceService.checkOutSession("tutor-user-1", "sess-1", { photoUrl: "https://x/old.jpg" }),
+  ]) {
+    await assert.rejects(
+      call,
+      (err) => err.message === MESSAGE.ATTENDANCE_PHOTO_REQUIRED && err.statusCode === 400
+    );
+  }
+});
+
+test("Không cho phản ánh khi buổi đang diễn ra (IN_PROGRESS) để tránh cắt ngang buổi dạy", async () => {
+  const originals = {
+    findSessionById: attendanceRepository.findSessionById,
+    updateSessionById: attendanceRepository.updateSessionById,
+  };
+  let updated = false;
+  attendanceRepository.findSessionById = async () => ({
+    _id: "sess-open",
+    periodId: "period-1",
+    classId: { _id: "cls-1", classCode: "LOP001" },
+    tutorUserId: "tutor-u1",
+    posterId: "poster-1",
+    status: ATTENDANCE_SESSION_STATUS.IN_PROGRESS,
+    confirmedCheckInAt: new Date(Date.now() - 10 * 60_000),
+    dispute: { status: ATTENDANCE_DISPUTE_STATUS.NONE },
+  });
+  attendanceRepository.updateSessionById = async () => {
+    updated = true;
+    return {};
+  };
+  try {
+    await assert.rejects(
+      () =>
+        attendanceService.openDispute("poster-1", "user", "sess-open", {
+          reason: "Muốn dừng buổi học giữa chừng",
+        }),
+      (err) => err.message === MESSAGE.ATTENDANCE_DISPUTE_SESSION_OPEN && err.statusCode === 409
+    );
+    assert.equal(updated, false);
+  } finally {
+    attendanceRepository.findSessionById = originals.findSessionById;
+    attendanceRepository.updateSessionById = originals.updateSessionById;
+  }
+});
+
+test("Admin 'xác nhận check-in thay' trên buổi IN_PROGRESS bị chặn, không bị duyệt VALID", async () => {
+  const originals = {
+    findSessionById: attendanceRepository.findSessionById,
+    updateSessionById: attendanceRepository.updateSessionById,
+  };
+  let updated = false;
+  attendanceRepository.findSessionById = async () => ({
+    _id: "sess-running",
+    periodId: "period-1",
+    classId: { _id: "cls-1", classCode: "LOP001" },
+    tutorUserId: "tutor-u1",
+    posterId: "poster-1",
+    status: ATTENDANCE_SESSION_STATUS.IN_PROGRESS,
+    checkInPhoto: { url: "https://res.cloudinary.com/x/checkin.jpg" },
+    durationMinutes: 0,
+    requiredMinutes: 90,
+  });
+  attendanceRepository.updateSessionById = async () => {
+    updated = true;
+    return {};
+  };
+  try {
+    await assert.rejects(
+      () =>
+        attendanceService.adminConfirmOnBehalf("admin-1", "sess-running", {
+          action: ADMIN_OVERRIDE_ACTION.CONFIRM_CHECKIN_ON_BEHALF,
+          reason: "Học viên quên bấm xác nhận",
+        }),
+      (err) => err.message === MESSAGE.ATTENDANCE_INVALID_STATUS && err.statusCode === 409
+    );
+    assert.equal(updated, false);
+  } finally {
+    attendanceRepository.findSessionById = originals.findSessionById;
+    attendanceRepository.updateSessionById = originals.updateSessionById;
   }
 });

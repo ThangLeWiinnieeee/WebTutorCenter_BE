@@ -58,14 +58,9 @@ const getSessionDetail = async (req, res, next) => {
 
 const checkInSession = async (req, res, next) => {
   try {
-    const data = await attendanceService.checkInSession(
-      req.user.id,
-      req.params.classId,
-      {
-        file: req.file,
-        photoUrl: req.body?.photoUrl,
-      }
-    );
+    const data = await attendanceService.checkInSession(req.user.id, req.params.classId, {
+      file: req.file,
+    });
     return successResponse(res, {
       statusCode: HTTP_STATUS.CREATED,
       message: MESSAGE.ATTENDANCE_CHECKIN_SUCCESS,
@@ -108,14 +103,9 @@ const rejectCheckIn = async (req, res, next) => {
 
 const checkOutSession = async (req, res, next) => {
   try {
-    const data = await attendanceService.checkOutSession(
-      req.user.id,
-      req.params.id,
-      {
-        file: req.file,
-        photoUrl: req.body?.photoUrl,
-      }
-    );
+    const data = await attendanceService.checkOutSession(req.user.id, req.params.id, {
+      file: req.file,
+    });
     return successResponse(res, {
       statusCode: HTTP_STATUS.OK,
       message: MESSAGE.ATTENDANCE_CHECKOUT_SUCCESS,

@@ -1,6 +1,7 @@
 const classRepository = require("../repositories/class.repository");
 const classApplicationRepository = require("../repositories/class.application.repository");
 const outboxService = require("../services/outbox.service");
+const attendanceService = require("../services/attendance.service");
 const { NOTIFICATION_TYPES } = require("../constants/notification");
 const { CLASS_STATUS } = require("../constants/class");
 const { withTransaction } = require("./transaction");
@@ -94,6 +95,9 @@ const runExpirySweep = async () => {
     if (count > 0) console.log(`[classLifecycle] Đã đánh dấu hết hạn ${count} bài đăng.`);
     const reminded = await remindUnselectedClasses();
     if (reminded > 0) console.log(`[classLifecycle] Đã nhắc chọn gia sư cho ${reminded} bài đăng.`);
+    // Buổi điểm danh quá hạn mà không ai mở màn điểm danh → chuyển trạng thái + báo 2 bên.
+    const overdue = await attendanceService.expireOverdueSessions();
+    if (overdue > 0) console.log(`[classLifecycle] Đã chuyển quá hạn ${overdue} buổi điểm danh.`);
   } catch (err) {
     console.error("[classLifecycle] Lỗi khi quét vòng đời bài đăng:", err.message);
   } finally {
