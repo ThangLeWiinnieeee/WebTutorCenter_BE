@@ -8,6 +8,7 @@ const userRepository = require("../repositories/user.repository");
 const outboxService = require("./outbox.service");
 const { AttendanceMapper } = require("../mappers");
 const { emitToUser, emitToAdmins } = require("../configs/socket");
+const cloudinary = require("../configs/cloudinary");
 const AppError = require("../utils/AppError");
 const HTTP_STATUS = require("../constants/status");
 const MESSAGE = require("../constants/message");
@@ -143,6 +144,58 @@ const buildWeeksBreakdown = (period, now = new Date()) => {
   return extraDays ? [...weeks, extraDays] : weeks;
 };
 
+// ──────────────────────────── Helpers ảnh điểm danh ────────────────────────────
+
+// Ảnh điểm danh chụp tại nhà học viên → lưu dạng "authenticated" (URL công khai trả 401),
+// chỉ xem được qua URL có chữ ký do BE ký. Giống cách làm ảnh CCCD.
+// ponytail: lưu sẵn URL đã ký vào DB thay vì ký lại mỗi lần trả về — Cloudinary không cho URL
+// authenticated hết hạn (cần gói token-auth), nên ký lúc nào cũng như nhau; đổi CLOUDINARY_API_SECRET
+// thì phải ký lại (scripts/migrateAttendancePhotosPrivate.js).
+const ATTENDANCE_PHOTO_TYPE = "authenticated";
+
+const signAttendancePhotoUrl = (asset) =>
+  cloudinary.url(asset.public_id, {
+    resource_type: "image",
+    type: ATTENDANCE_PHOTO_TYPE,
+    sign_url: true,
+    secure: true,
+    version: asset.version,
+    format: asset.format,
+  });
+
+// Đẩy ảnh (multer memoryStorage) lên Cloudinary. Chỉ gọi SAU khi đã qua mọi kiểm tra quyền/trạng thái
+// → request bị từ chối không để lại ảnh rác, và client không thể tự đưa URL ảnh cũ vào.
+const uploadAttendancePhoto = (file, userId) =>
+  new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder: "webtutorcenter/attendance",
+        public_id: `att_${userId}_${Date.now()}`,
+        resource_type: "image",
+        type: ATTENDANCE_PHOTO_TYPE,
+        transformation: [
+          { width: 1600, height: 1600, crop: "limit" },
+          { quality: "auto", fetch_format: "auto" },
+        ],
+      },
+      (error, result) =>
+        error
+          ? reject(new AppError(MESSAGE.ATTENDANCE_PHOTO_UPLOAD_FAILED, HTTP_STATUS.SERVICE_UNAVAILABLE))
+          : resolve({ url: signAttendancePhotoUrl(result), publicId: result.public_id })
+    );
+    stream.end(file.buffer);
+  });
+
+// Dọn ảnh đã upload khi bước ghi DB thất bại (lỗi dọn chỉ log, không che lỗi gốc).
+const discardAttendancePhoto = async (publicId) => {
+  if (!publicId) return;
+  try {
+    await cloudinary.uploader.destroy(publicId, { resource_type: "image", type: ATTENDANCE_PHOTO_TYPE });
+  } catch (err) {
+    console.error("Discard attendance photo failed:", err?.message || err);
+  }
+};
+
 // ──────────────────────────── Helpers thông báo & socket ────────────────────────────
 
 const notifyAdmins = async (type, message, { session, dedupePrefix }) => {
@@ -172,79 +225,93 @@ const emitSessionRealtime = (sessionDTO) => {
   emitToAdmins(ATTENDANCE_SOCKET_EVENTS.SESSION_UPDATED, { session: sessionDTO });
 };
 
-// ──────────────────────────── Kiểm tra quá hạn (Lazy Transition) ────────────────────────────
+// ──────────────────────────── Kiểm tra quá hạn (Lazy Transition + job quét) ────────────────────────────
+
+const isPast = (date, now) => Boolean(date) && now.getTime() >= new Date(date).getTime();
+
+// Quy tắc chuyển trạng thái khi quá hạn. Một chỗ duy nhất cho cả "xem tới đâu chuyển tới đó"
+// lẫn job quét định kỳ (expireOverdueSessions) → hành vi + thông báo luôn giống nhau.
+const OVERDUE_RULES = [
+  {
+    from: ATTENDANCE_SESSION_STATUS.WAITING_CHECKIN_CONFIRMATION,
+    to: ATTENDANCE_SESSION_STATUS.CHECKIN_EXPIRED,
+    isDue: (s, now) => isPast(s.checkInExpireAt, now),
+    reason: "Quá hạn 30 phút người đăng chưa xác nhận bắt đầu",
+    tutorMsg: (n, code) =>
+      `Buổi #${n} lớp ${code} đã quá hạn vì người đăng chưa xác nhận bắt đầu trong 30 phút. Nếu bạn đã dạy, hãy gửi "Yêu cầu Admin hỗ trợ".`,
+    posterMsg: (n, code) =>
+      `Buổi #${n} lớp ${code} đã quá hạn vì bạn chưa xác nhận bắt đầu trong 30 phút. Liên hệ Admin nếu cần điều chỉnh.`,
+  },
+  {
+    from: ATTENDANCE_SESSION_STATUS.WAITING_CHECKOUT_CONFIRMATION,
+    to: ATTENDANCE_SESSION_STATUS.CHECKOUT_EXPIRED,
+    isDue: (s, now) => isPast(s.checkOutExpireAt, now),
+    reason: "Quá hạn 30 phút người đăng chưa xác nhận kết thúc",
+    tutorMsg: (n, code) =>
+      `Buổi #${n} lớp ${code} đã quá hạn vì người đăng chưa xác nhận kết thúc trong 30 phút. Bạn có thể gửi "Yêu cầu Admin hỗ trợ" để được xem xét.`,
+    posterMsg: (n, code) =>
+      `Buổi #${n} lớp ${code} đã quá hạn vì bạn chưa xác nhận kết thúc trong 30 phút. Liên hệ Admin nếu cần điều chỉnh.`,
+  },
+  {
+    from: ATTENDANCE_SESSION_STATUS.IN_PROGRESS,
+    to: ATTENDANCE_SESSION_STATUS.NEEDS_REVIEW,
+    isDue: (s, now) =>
+      Boolean(s.confirmedCheckInAt) &&
+      now.getTime() - new Date(s.confirmedCheckInAt).getTime() >= ATTENDANCE_LIMITS.MAX_OPEN_SESSION_MS,
+    reason: "Quá 12 giờ từ lúc bắt đầu nhưng chưa gửi check-out",
+    tutorMsg: (n, code) =>
+      `Buổi #${n} lớp ${code} đã mở quá 12 giờ mà chưa gửi Check-out nên được chuyển cho Admin rà soát.`,
+    posterMsg: (n, code) =>
+      `Buổi #${n} lớp ${code} đã mở quá 12 giờ mà gia sư chưa gửi Check-out nên được chuyển cho Admin rà soát.`,
+  },
+];
+
+// Báo cho cả gia sư + người đăng khi buổi bị chuyển quá hạn (dedupe theo buổi + trạng thái đích).
+const notifySessionOverdue = async (updated, rule) => {
+  const code = updated.classId?.classCode || "";
+  const recipients = [
+    [updated.tutorUserId?._id ?? updated.tutorUserId, rule.tutorMsg],
+    [updated.posterId?._id ?? updated.posterId, rule.posterMsg],
+  ];
+  for (const [userId, buildMsg] of recipients) {
+    await outboxService.enqueueNotification({
+      dedupeKey: `attendance:${updated._id}:overdue:${rule.to}:${userId}`,
+      userId,
+      type: NOTIFICATION_TYPES.ATTENDANCE_SESSION_NEEDS_REVIEW,
+      message: buildMsg(updated.sessionNumber, code),
+    });
+  }
+};
 
 const applyLazySessionTransition = async (sessionDoc, now = new Date()) => {
   if (!sessionDoc) return sessionDoc;
+  const rule = OVERDUE_RULES.find((r) => r.from === sessionDoc.status && r.isDue(sessionDoc, now));
+  if (!rule) return sessionDoc;
 
-  if (
-    sessionDoc.status === ATTENDANCE_SESSION_STATUS.WAITING_CHECKIN_CONFIRMATION &&
-    sessionDoc.checkInExpireAt &&
-    now.getTime() >= new Date(sessionDoc.checkInExpireAt).getTime()
-  ) {
-    const updated = await attendanceRepository.transitionSessionStatus(
-      sessionDoc._id,
-      ATTENDANCE_SESSION_STATUS.WAITING_CHECKIN_CONFIRMATION,
-      {
-        $set: {
-          status: ATTENDANCE_SESSION_STATUS.CHECKIN_EXPIRED,
-          failureReason: "Quá hạn 30 phút người đăng chưa xác nhận bắt đầu",
-        },
-      }
-    );
-    if (updated) {
-      await attendanceRepository.recomputePeriodStats(updated.periodId);
-      return updated;
-    }
-    return await attendanceRepository.findSessionById(sessionDoc._id);
+  // Chuyển có điều kiện: chỉ 1 nơi (job hoặc người xem) thắng → thông báo đúng 1 lần.
+  const updated = await attendanceRepository.transitionSessionStatus(sessionDoc._id, rule.from, {
+    $set: { status: rule.to, failureReason: rule.reason },
+  });
+  if (!updated) return await attendanceRepository.findSessionById(sessionDoc._id);
+
+  await attendanceRepository.recomputePeriodStats(updated.periodId);
+  await notifySessionOverdue(updated, rule);
+  emitSessionRealtime(AttendanceMapper.toSessionDTO(updated));
+  return updated;
+};
+
+// Job nền + trang admin: chuyển mọi buổi đã quá hạn dù không ai mở màn điểm danh.
+const expireOverdueSessions = async (now = new Date()) => {
+  const overdue = await attendanceRepository.findOverdueOpenSessions(
+    now,
+    ATTENDANCE_LIMITS.MAX_OPEN_SESSION_MS
+  );
+  let expired = 0;
+  for (const s of overdue) {
+    const after = await applyLazySessionTransition(s, now);
+    if (after && after.status !== s.status) expired += 1;
   }
-
-  if (
-    sessionDoc.status === ATTENDANCE_SESSION_STATUS.WAITING_CHECKOUT_CONFIRMATION &&
-    sessionDoc.checkOutExpireAt &&
-    now.getTime() >= new Date(sessionDoc.checkOutExpireAt).getTime()
-  ) {
-    const updated = await attendanceRepository.transitionSessionStatus(
-      sessionDoc._id,
-      ATTENDANCE_SESSION_STATUS.WAITING_CHECKOUT_CONFIRMATION,
-      {
-        $set: {
-          status: ATTENDANCE_SESSION_STATUS.CHECKOUT_EXPIRED,
-          failureReason: "Quá hạn 30 phút người đăng chưa xác nhận kết thúc",
-        },
-      }
-    );
-    if (updated) {
-      await attendanceRepository.recomputePeriodStats(updated.periodId);
-      return updated;
-    }
-    return await attendanceRepository.findSessionById(sessionDoc._id);
-  }
-
-  if (
-    sessionDoc.status === ATTENDANCE_SESSION_STATUS.IN_PROGRESS &&
-    sessionDoc.confirmedCheckInAt &&
-    now.getTime() - new Date(sessionDoc.confirmedCheckInAt).getTime() >=
-      ATTENDANCE_LIMITS.MAX_OPEN_SESSION_MS
-  ) {
-    const updated = await attendanceRepository.transitionSessionStatus(
-      sessionDoc._id,
-      ATTENDANCE_SESSION_STATUS.IN_PROGRESS,
-      {
-        $set: {
-          status: ATTENDANCE_SESSION_STATUS.NEEDS_REVIEW,
-          failureReason: "Quá 12 giờ từ lúc bắt đầu nhưng chưa gửi check-out",
-        },
-      }
-    );
-    if (updated) {
-      await attendanceRepository.recomputePeriodStats(updated.periodId);
-      return updated;
-    }
-    return await attendanceRepository.findSessionById(sessionDoc._id);
-  }
-
-  return sessionDoc;
+  return expired;
 };
 
 // ──────────────────────────── Khởi tạo & chuyển kỳ tự động ────────────────────────────
@@ -494,9 +561,8 @@ const getSessionDetail = async (userId, userRole, sessionId) => {
 };
 
 // Bước 1: Gia sư check-in đầu buổi
-const checkInSession = async (userId, classId, { file, photoUrl } = {}) => {
-  const resolvedUrl = file?.path || photoUrl;
-  if (!resolvedUrl) {
+const checkInSession = async (userId, classId, { file } = {}) => {
+  if (!file?.buffer) {
     throw new AppError(MESSAGE.ATTENDANCE_PHOTO_REQUIRED, HTTP_STATUS.BAD_REQUEST);
   }
 
@@ -539,47 +605,58 @@ const checkInSession = async (userId, classId, { file, photoUrl } = {}) => {
 
   const checkInExpireAt = new Date(now.getTime() + ATTENDANCE_LIMITS.CONFIRM_WINDOW_MS);
   const targetWeek = resolveTargetWeek(activePeriod, now);
+  const photo = await uploadAttendancePhoto(file, userId);
 
   let createdSessionId;
-  await withTransaction(async (session) => {
-    const maxNumber = await attendanceRepository.findMaxSessionNumberByPeriodId(
-      activePeriod._id,
-      { session }
-    );
-    const created = await attendanceRepository.createSession(
-      {
-        periodId: activePeriod._id,
-        classId: classItem._id,
-        applicationId: approvedApp._id,
-        tutorId: tutor._id,
-        tutorUserId: userId,
-        posterId: activePeriod.posterId,
-        sessionNumber: maxNumber + 1,
-        targetWeek,
-        checkInAt: now,
-        checkInExpireAt,
-        checkInPhoto: {
-          url: resolvedUrl,
-          publicId: file?.filename || null,
-          uploadedAt: now,
-        },
-        requiredMinutes: activePeriod.minutesPerSession,
-        status: ATTENDANCE_SESSION_STATUS.WAITING_CHECKIN_CONFIRMATION,
-      },
-      { session }
-    );
-    createdSessionId = created._id;
+  try {
+    await withTransaction(async (session) => {
+      // Kiểm tra ở trên chạy ngoài transaction → 2 request check-in đồng thời đều lọt qua.
+      // Khoá theo gia sư rồi kiểm tra lại trong transaction: request đến sau bị WriteConflict,
+      // withTransaction chạy lại và lúc đó thấy buổi vừa tạo → 409.
+      await tutorRepository.lockForUpdate(tutor._id, { session });
+      const stillOpen = await attendanceRepository.findActiveSessionByTutorId(tutor._id, { session });
+      if (stillOpen.length) {
+        throw new AppError(MESSAGE.ATTENDANCE_ALREADY_IN_PROGRESS, HTTP_STATUS.CONFLICT);
+      }
 
-    await outboxService.enqueueNotification(
-      {
-        dedupeKey: `attendance:${created._id}:checkin-req`,
-        userId: activePeriod.posterId,
-        type: NOTIFICATION_TYPES.ATTENDANCE_CHECKIN_REQUESTED,
-        message: `Gia sư vừa gửi ảnh check-in buổi #${created.sessionNumber} lớp ${classItem.classCode} (${classItem.subject}). Vui lòng xác nhận trong vòng 30 phút.`,
-      },
-      { session }
-    );
-  });
+      const maxNumber = await attendanceRepository.findMaxSessionNumberByPeriodId(
+        activePeriod._id,
+        { session }
+      );
+      const created = await attendanceRepository.createSession(
+        {
+          periodId: activePeriod._id,
+          classId: classItem._id,
+          applicationId: approvedApp._id,
+          tutorId: tutor._id,
+          tutorUserId: userId,
+          posterId: activePeriod.posterId,
+          sessionNumber: maxNumber + 1,
+          targetWeek,
+          checkInAt: now,
+          checkInExpireAt,
+          checkInPhoto: { url: photo.url, publicId: photo.publicId, uploadedAt: now },
+          requiredMinutes: activePeriod.minutesPerSession,
+          status: ATTENDANCE_SESSION_STATUS.WAITING_CHECKIN_CONFIRMATION,
+        },
+        { session }
+      );
+      createdSessionId = created._id;
+
+      await outboxService.enqueueNotification(
+        {
+          dedupeKey: `attendance:${created._id}:checkin-req`,
+          userId: activePeriod.posterId,
+          type: NOTIFICATION_TYPES.ATTENDANCE_CHECKIN_REQUESTED,
+          message: `Gia sư vừa gửi ảnh check-in buổi #${created.sessionNumber} lớp ${classItem.classCode} (${classItem.subject}). Vui lòng xác nhận trong vòng 30 phút.`,
+        },
+        { session }
+      );
+    });
+  } catch (error) {
+    await discardAttendancePhoto(photo.publicId);
+    throw error;
+  }
 
   const populated = await attendanceRepository.findSessionById(createdSessionId);
   const dto = AttendanceMapper.toSessionDTO(populated);
@@ -695,9 +772,8 @@ const rejectCheckIn = async (userId, sessionId, reason) => {
 };
 
 // Bước 3: Gia sư gửi check-out cuối buổi
-const checkOutSession = async (userId, sessionId, { file, photoUrl } = {}) => {
-  const resolvedUrl = file?.path || photoUrl;
-  if (!resolvedUrl) {
+const checkOutSession = async (userId, sessionId, { file } = {}) => {
+  if (!file?.buffer) {
     throw new AppError(MESSAGE.ATTENDANCE_PHOTO_REQUIRED, HTTP_STATUS.BAD_REQUEST);
   }
 
@@ -718,41 +794,43 @@ const checkOutSession = async (userId, sessionId, { file, photoUrl } = {}) => {
   const durationMinutes = Math.max(0, Math.floor((now.getTime() - confirmedStartMs) / 60000));
   const checkOutExpireAt = new Date(now.getTime() + ATTENDANCE_LIMITS.CONFIRM_WINDOW_MS);
   const classCode = sessionDoc.classId?.classCode || "";
+  const photo = await uploadAttendancePhoto(file, userId);
 
   let updated;
-  await withTransaction(async (session) => {
-    updated = await attendanceRepository.transitionSessionStatus(
-      sessionId,
-      ATTENDANCE_SESSION_STATUS.IN_PROGRESS,
-      {
-        $set: {
-          status: ATTENDANCE_SESSION_STATUS.WAITING_CHECKOUT_CONFIRMATION,
-          checkOutAt: now,
-          checkOutExpireAt,
-          durationMinutes,
-          checkOutPhoto: {
-            url: resolvedUrl,
-            publicId: file?.filename || null,
-            uploadedAt: now,
+  try {
+    await withTransaction(async (session) => {
+      updated = await attendanceRepository.transitionSessionStatus(
+        sessionId,
+        ATTENDANCE_SESSION_STATUS.IN_PROGRESS,
+        {
+          $set: {
+            status: ATTENDANCE_SESSION_STATUS.WAITING_CHECKOUT_CONFIRMATION,
+            checkOutAt: now,
+            checkOutExpireAt,
+            durationMinutes,
+            checkOutPhoto: { url: photo.url, publicId: photo.publicId, uploadedAt: now },
           },
         },
-      },
-      { session }
-    );
-    if (!updated) {
-      throw new AppError(MESSAGE.ATTENDANCE_INVALID_STATUS, HTTP_STATUS.CONFLICT);
-    }
+        { session }
+      );
+      if (!updated) {
+        throw new AppError(MESSAGE.ATTENDANCE_INVALID_STATUS, HTTP_STATUS.CONFLICT);
+      }
 
-    await outboxService.enqueueNotification(
-      {
-        dedupeKey: `attendance:${sessionId}:checkout-req`,
-        userId: sessionDoc.posterId?._id ?? sessionDoc.posterId,
-        type: NOTIFICATION_TYPES.ATTENDANCE_CHECKOUT_REQUESTED,
-        message: `Gia sư đã gửi ảnh check-out buổi #${sessionDoc.sessionNumber} lớp ${classCode} (thời lượng ${durationMinutes}/${sessionDoc.requiredMinutes} phút). Vui lòng xác nhận trong 30 phút.`,
-      },
-      { session }
-    );
-  });
+      await outboxService.enqueueNotification(
+        {
+          dedupeKey: `attendance:${sessionId}:checkout-req`,
+          userId: sessionDoc.posterId?._id ?? sessionDoc.posterId,
+          type: NOTIFICATION_TYPES.ATTENDANCE_CHECKOUT_REQUESTED,
+          message: `Gia sư đã gửi ảnh check-out buổi #${sessionDoc.sessionNumber} lớp ${classCode} (thời lượng ${durationMinutes}/${sessionDoc.requiredMinutes} phút). Vui lòng xác nhận trong 30 phút.`,
+        },
+        { session }
+      );
+    });
+  } catch (error) {
+    await discardAttendancePhoto(photo.publicId);
+    throw error;
+  }
 
   const dto = AttendanceMapper.toSessionDTO(updated);
   emitSessionRealtime(dto);
@@ -881,7 +959,7 @@ const rejectCheckOut = async (userId, sessionId, reason) => {
 // ──────────────────────────── Yêu cầu hỗ trợ / Khiếu nại ────────────────────────────
 
 const openDispute = async (userId, userRole, sessionId, { reason, evidenceUrls = [] }) => {
-  const sessionDoc = await attendanceRepository.findSessionById(sessionId);
+  let sessionDoc = await attendanceRepository.findSessionById(sessionId);
   if (!sessionDoc) throw new AppError(MESSAGE.ATTENDANCE_SESSION_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
 
   const isPoster = String(sessionDoc.posterId?._id ?? sessionDoc.posterId) === String(userId);
@@ -894,7 +972,14 @@ const openDispute = async (userId, userRole, sessionId, { reason, evidenceUrls =
     throw new AppError(MESSAGE.ATTENDANCE_DISPUTE_ALREADY_OPEN, HTTP_STATUS.CONFLICT);
   }
 
+  // Buổi còn mở (chờ xác nhận / đang dạy) thì chưa cho phản ánh: phản ánh sẽ đẩy buổi sang NEEDS_REVIEW
+  // và "cắt ngang" buổi đang dạy. Áp lazy-expire trước để buổi đã quá 30' vẫn phản ánh được.
   const now = new Date();
+  sessionDoc = await applyLazySessionTransition(sessionDoc, now);
+  if (attendanceRepository.OPEN_SESSION_STATUSES.includes(sessionDoc.status)) {
+    throw new AppError(MESSAGE.ATTENDANCE_DISPUTE_SESSION_OPEN, HTTP_STATUS.CONFLICT);
+  }
+
   const classCode = sessionDoc.classId?.classCode || "";
   // Quy tắc P6: Nếu buổi đang là VALID, KHÔNG tự trừ buổi khi vừa phản ánh; chỉ đổi status thành NEEDS_REVIEW nếu chưa hợp lệ.
   const keepValid = sessionDoc.status === ATTENDANCE_SESSION_STATUS.VALID;
@@ -939,6 +1024,8 @@ const openDispute = async (userId, userRole, sessionId, { reason, evidenceUrls =
 
 const getAdminSessions = async (query = {}) => {
   const { page = 1, limit = 10, status = "all", disputeOnly = false, classCode } = query;
+  // Chuyển các buổi đã quá hạn trước khi lọc/đếm → admin không thấy buổi "chờ xác nhận" đã chết.
+  await expireOverdueSessions();
   const filter = {};
 
   if (status === "needs_attention") {
@@ -992,6 +1079,17 @@ const adminConfirmOnBehalf = async (
     throw new AppError(MESSAGE.ATTENDANCE_PHOTO_REQUIRED, HTTP_STATUS.BAD_REQUEST);
   }
 
+  // "Xác nhận bắt đầu thay" chỉ hợp lệ khi buổi đang chờ/quá hạn check-in. Trước đây trạng thái khác
+  // rơi xuống nhánh duyệt VALID → buổi đang dạy dở bị tính đủ giờ.
+  const CHECKIN_OVERRIDABLE = [
+    ATTENDANCE_SESSION_STATUS.WAITING_CHECKIN_CONFIRMATION,
+    ATTENDANCE_SESSION_STATUS.CHECKIN_EXPIRED,
+  ];
+  const isConfirmCheckIn = action === ADMIN_OVERRIDE_ACTION.CONFIRM_CHECKIN_ON_BEHALF;
+  if (isConfirmCheckIn && !CHECKIN_OVERRIDABLE.includes(sessionDoc.status)) {
+    throw new AppError(MESSAGE.ATTENDANCE_INVALID_STATUS, HTTP_STATUS.CONFLICT);
+  }
+
   const now = new Date();
   const classCode = sessionDoc.classId?.classCode || "";
   const tutorUserId = sessionDoc.tutorUserId?._id ?? sessionDoc.tutorUserId;
@@ -1000,15 +1098,10 @@ const adminConfirmOnBehalf = async (
 
   let updated;
   await withTransaction(async (session) => {
-    if (
-      action === ADMIN_OVERRIDE_ACTION.CONFIRM_CHECKIN_ON_BEHALF &&
-      [
-        ATTENDANCE_SESSION_STATUS.WAITING_CHECKIN_CONFIRMATION,
-        ATTENDANCE_SESSION_STATUS.CHECKIN_EXPIRED,
-      ].includes(sessionDoc.status)
-    ) {
-      updated = await attendanceRepository.updateSessionById(
+    if (isConfirmCheckIn) {
+      updated = await attendanceRepository.transitionSessionStatus(
         sessionId,
+        CHECKIN_OVERRIDABLE,
         {
           $set: {
             status: ATTENDANCE_SESSION_STATUS.IN_PROGRESS,
@@ -1026,6 +1119,11 @@ const adminConfirmOnBehalf = async (
         },
         { session }
       );
+      if (!updated) {
+        throw new AppError(MESSAGE.ATTENDANCE_INVALID_STATUS, HTTP_STATUS.CONFLICT);
+      }
+      // CHECKIN_EXPIRED đang được đếm vào needsReview → tính lại cho khớp.
+      await attendanceRepository.recomputePeriodStats(sessionDoc.periodId, { session });
     } else {
       const effectiveDuration =
         verifiedDurationMinutes ||
@@ -1197,6 +1295,8 @@ module.exports = {
   buildWeeksBreakdown,
   ensurePeriodForApprovedApplication,
   handleApplicationCancelled,
+  expireOverdueSessions,
+  signAttendancePhotoUrl,
   getClassOverview,
   getClassSessions,
   getSessionDetail,

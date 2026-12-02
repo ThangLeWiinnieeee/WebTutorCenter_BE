@@ -355,6 +355,8 @@ const MESSAGE = {
   ATTENDANCE_CLASS_NOT_READY: "Lớp học chưa được duyệt gia sư hoặc chưa thanh toán phí nhận lớp",
   ATTENDANCE_ADMIN_INSUFFICIENT_DURATION: "Thời lượng xác minh phải lớn hơn hoặc bằng số phút yêu cầu của lớp",
   ATTENDANCE_DISPUTE_ALREADY_OPEN: "Buổi học này đang có một yêu cầu hỗ trợ chờ xử lý",
+  ATTENDANCE_PHOTO_UPLOAD_FAILED: "Tải ảnh điểm danh thất bại, vui lòng thử lại",
+  ATTENDANCE_DISPUTE_SESSION_OPEN: "Buổi học đang diễn ra hoặc chờ xác nhận, chưa thể gửi phản ánh. Hãy chờ buổi kết thúc hoặc từ chối xác nhận.",
 };
 
 module.exports = MESSAGE;
