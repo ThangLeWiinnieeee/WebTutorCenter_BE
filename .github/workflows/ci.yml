@@ -1,0 +1,79 @@
+# CI/CD Backend
+# - PR vào main: chạy test → pass thì bot approve PR (KHÔNG merge, người dùng tự merge).
+# - Push lên main (sau merge): chạy test → pass thì gọi deploy hook Render.
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # PR: push mới huỷ lượt cũ. main: không huỷ giữa chừng một lần deploy.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # Chỉ dùng cho CI — không phải secret thật, không dùng ở production.
+      NODE_ENV: test
+      MONGODB_URI: mongodb://localhost:27017/wtc_ci
+      ACCESS_TOKEN_SECRET: ci-only-access-secret-not-for-production-0000
+      REFRESH_TOKEN_SECRET: ci-only-refresh-secret-not-for-production-000
+      CLIENT_URL: http://localhost:4000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  approve:
+    needs: test
+    # Bỏ qua PR từ fork (token chỉ có quyền đọc).
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Approve PR khi CI pass
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr review "$PR_URL" --approve --body "CI pass ✅ — tự động approve. Người dùng tự merge."
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Gọi Render deploy hook
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::Thiếu secret RENDER_DEPLOY_HOOK_URL (Render → Settings → Deploy Hook)."
+            exit 1
+          fi
+          curl -fsS -X POST "$HOOK" > /dev/null
+          echo "Đã yêu cầu Render deploy commit ${GITHUB_SHA::7}."
