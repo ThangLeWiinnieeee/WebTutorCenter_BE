@@ -146,6 +146,18 @@ const findPeersToReject = async (classId, exceptApplicationId, { session } = {})
 
 // Đưa các đơn đang SELECTED khác (ngoài đơn vừa chọn) của một bài đăng về lại PENDING —
 // dùng khi người đăng đổi lựa chọn sang gia sư khác.
+// Đơn khác đang được chọn của lớp (luôn tối đa 1) — để báo gia sư khi người đăng đổi lựa chọn.
+const findOtherSelected = async (classId, exceptApplicationId, { session } = {}) => {
+  return await ClassApplication.findOne({
+    classId,
+    _id: { $ne: exceptApplicationId },
+    status: CLASS_APPLICATION_STATUS.SELECTED,
+  })
+    .session(session || null)
+    .populate({ path: "tutorId", select: "userId" })
+    .lean();
+};
+
 const resetOtherSelectedToPending = async (classId, exceptApplicationId, { session } = {}) => {
   return await ClassApplication.updateMany(
     { classId, _id: { $ne: exceptApplicationId }, status: CLASS_APPLICATION_STATUS.SELECTED },
@@ -412,6 +424,7 @@ module.exports = {
   distinctClassIdsWithActiveApplications,
   findApplicantsByClassId,
   findPeersToReject,
+  findOtherSelected,
   resetOtherSelectedToPending,
   markNotSelected,
   findByTutorIdPage,

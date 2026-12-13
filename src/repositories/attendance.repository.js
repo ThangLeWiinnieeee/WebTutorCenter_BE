@@ -90,6 +90,12 @@ const findSessionsByPeriodId = async (periodId, { status, session } = {}) => {
   );
 };
 
+// Số buổi hợp lệ của một lớp (tính mọi kỳ) — điều kiện để xác nhận hoàn thành lớp.
+const countValidSessionsByClassId = async (classId, { session } = {}) =>
+  AttendanceSession.countDocuments({ classId, status: ATTENDANCE_SESSION_STATUS.VALID }).session(
+    session || null
+  );
+
 const countSessionsByPeriodId = async (periodId, { session } = {}) =>
   AttendanceSession.countDocuments({ periodId }).session(session || null);
 
@@ -253,6 +259,7 @@ module.exports = {
   findSessionById,
   findSessionsByPeriodId,
   countSessionsByPeriodId,
+  countValidSessionsByClassId,
   findMaxSessionNumberByPeriodId,
   findActiveSessionByTutorId,
   findOverdueOpenSessions,

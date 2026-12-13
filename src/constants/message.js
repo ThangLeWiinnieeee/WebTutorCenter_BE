@@ -199,6 +199,8 @@ const MESSAGE = {
     "Không thể xóa bài đăng khi đã có gia sư ứng tuyển hoặc nhận lớp. Vui lòng liên hệ admin nếu cần.",
   CLASS_COMPLETE_ONLY_MATCHED: "Chỉ lớp đã có gia sư nhận mới có thể xác nhận hoàn thành.",
   CLASS_COMPLETE_FORBIDDEN: "Bạn không có quyền xác nhận hoàn thành lớp này.",
+  CLASS_COMPLETE_FEE_UNPAID: "Gia sư chưa thanh toán phí nhận lớp nên chưa thể xác nhận hoàn thành.",
+  CLASS_COMPLETE_NOT_ENOUGH_SESSIONS: "Lớp chưa đủ số buổi điểm danh hợp lệ để xác nhận hoàn thành",
 
   // Class application (service) — thông báo nghiệp vụ tĩnh
   CLASS_APPLICATION_CLASS_CLOSED: "Lớp này không còn nhận đăng ký (đã có gia sư hoặc đã hết hạn).",

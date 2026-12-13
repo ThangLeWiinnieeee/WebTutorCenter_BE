@@ -6,6 +6,8 @@ const classRepository = require("../repositories/class.repository");
 const tutorRepository = require("../repositories/tutor.repository");
 const userRepository = require("../repositories/user.repository");
 const classApplicationRepository = require("../repositories/class.application.repository");
+const attendanceRepository = require("../repositories/attendance.repository");
+const { ATTENDANCE_LIMITS } = require("../constants/attendance");
 const classViewRepository = require("../repositories/class.view.repository");
 const reviewRepository = require("../repositories/review.repository");
 const OCCUPATION_STATUS = require("../constants/occupationStatus");
@@ -710,6 +712,21 @@ const confirmClassCompletion = async (userId, classId) => {
     const actorIsTutor = Boolean(freshApprovedApp) && String(tutorUserId) === String(userId);
     if (!actorIsPoster && !actorIsTutor) {
       throw new AppError(MESSAGE.CLASS_COMPLETE_FORBIDDEN, HTTP_STATUS.FORBIDDEN);
+    }
+
+    // Chỉ lớp thật sự đã dạy mới được hoàn thành (và nhận voucher): trước đây xác nhận được ngay
+    // sau khi ghép → lách được phí nhận lớp + "nuôi" voucher bằng lớp ảo.
+    if (!freshApprovedApp?.feePaid) {
+      throw new AppError(MESSAGE.CLASS_COMPLETE_FEE_UNPAID, HTTP_STATUS.UNPROCESSABLE_ENTITY);
+    }
+    // ponytail: ngưỡng = chỉ tiêu 1 kỳ điểm danh (sessionsPerWeek × 4 tuần); đổi quy tắc ở đúng dòng này.
+    const requiredSessions = freshClass.sessionsPerWeek * ATTENDANCE_LIMITS.WEEKS_PER_PERIOD;
+    const validSessions = await attendanceRepository.countValidSessionsByClassId(classId, { session });
+    if (validSessions < requiredSessions) {
+      throw new AppError(
+        `${MESSAGE.CLASS_COMPLETE_NOT_ENOUGH_SESSIONS} (${validSessions}/${requiredSessions} buổi).`,
+        HTTP_STATUS.UNPROCESSABLE_ENTITY,
+      );
     }
 
     const field = actorIsPoster ? "completedByPoster" : "completedByTutor";
