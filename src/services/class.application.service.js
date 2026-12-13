@@ -194,7 +194,17 @@ const selectApplicant = async (userId, classId, applicationId) => {
     if (!currentClass) {
       throw new AppError(MESSAGE.CLASS_APPLICANT_CLASS_NOT_OPEN, HTTP_STATUS.CONFLICT);
     }
+    // Người đăng đổi lựa chọn → gia sư đang được chọn trước đó quay về pending và phải được báo.
+    const previous = await classApplicationRepository.findOtherSelected(classId, applicationId, { session });
     await classApplicationRepository.resetOtherSelectedToPending(classId, applicationId, { session });
+    if (previous) {
+      await outboxService.enqueueNotification({
+        dedupeKey: `class-application:${previous._id}:unselected:${transitionId}`,
+        userId: previous.tutorId?.userId,
+        type: NOTIFICATION_TYPES.CLASS_APPLICATION_NOT_SELECTED,
+        message: `Người đăng lớp ${classItem.classCode} - Môn: ${classItem.subject} đã đổi sang gia sư khác. Đơn của bạn quay lại trạng thái chờ và vẫn có thể được chọn lại.`,
+      }, { session });
+    }
     const transitioned = await classApplicationRepository.transitionStatus(
       applicationId,
       CLASS_APPLICATION_STATUS.PENDING,
