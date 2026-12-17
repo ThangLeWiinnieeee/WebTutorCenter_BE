@@ -1,3 +1,4 @@
+const { randomUUID } = require("node:crypto");
 const tutorRepository = require("../repositories/tutor.repository");
 const userRepository = require("../repositories/user.repository");
 const classApplicationRepository = require("../repositories/class.application.repository");
@@ -73,7 +74,8 @@ const rejectTutor = async (tutorId, rejectionReason) => {
     );
     if (!transitioned) throw new AppError(MESSAGE.TUTOR_NOT_PENDING, HTTP_STATUS.CONFLICT);
     await outboxService.enqueueNotification({
-      dedupeKey: `tutor:${tutorId}:rejected`,
+      // Hồ sơ nộp lại có thể bị từ chối nhiều lần → mỗi lần một khoá riêng.
+      dedupeKey: `tutor:${tutorId}:rejected:${randomUUID()}`,
       userId,
       type: NOTIFICATION_TYPES.TUTOR_REJECTED,
       message: `Hồ sơ gia sư của bạn đã bị từ chối. Lý do: ${rejectionReason}`,
