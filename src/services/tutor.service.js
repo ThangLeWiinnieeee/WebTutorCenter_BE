@@ -58,6 +58,11 @@ const registerTutor = async (userId, tutorData) => {
     tutorData.cccdBackImage
   );
   delete tutorData.cccdVerificationReceipt;
+  // shortcut: 2 tài khoản nộp cùng lúc vẫn lọt; cần chặn tuyệt đối thì thêm unique index.
+  const { idNumberHash } = tutorData.cccdVerification;
+  if (idNumberHash && (await tutorRepository.isCccdUsedByOther(idNumberHash, userId))) {
+    throw new AppError(MESSAGE.CCCD_ALREADY_USED, HTTP_STATUS.CONFLICT);
+  }
 
   // Môn học phải thuộc danh mục đang bật (nguồn DB, không còn enum cứng)
   const subjects = Array.isArray(tutorData.subjects) ? tutorData.subjects : [];

@@ -32,6 +32,16 @@ const findById = async (id, { session } = {}) => {
   return await Tutor.findById(id).session(session || null).populate("userId", POPULATE_USER);
 };
 
+// CCCD này đã thuộc hồ sơ (chưa bị từ chối) của tài khoản khác chưa
+const isCccdUsedByOther = async (idNumberHash, userId) =>
+  Boolean(
+    await Tutor.exists({
+      "cccdVerification.idNumberHash": idNumberHash,
+      userId: { $ne: userId },
+      status: { $ne: TUTOR_STATUS.REJECTED },
+    }),
+  );
+
 // Tạo hồ sơ gia sư mới
 const create = async (tutorData) => {
   const tutor = new Tutor(tutorData);
@@ -395,6 +405,7 @@ const aggregateCountByDay = async (since) => {
 module.exports = {
   aggregateCountByDay,
   findByUserId,
+  isCccdUsedByOther,
   lockForUpdate,
   findApprovedForReviewAdmin,
   findPublicByIds,

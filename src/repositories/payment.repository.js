@@ -29,6 +29,18 @@ const releasePending = async (applicationId, expiredCode, { session } = {}) => {
   );
 };
 
+// Voucher đang nằm trong giao dịch chưa trả tiền của lớp khác (kể cả giao dịch đã nhả mà link còn sống)
+const isPromoHeld = async (promoCode, applicationId, { since, expiredCode }) => {
+  return Boolean(
+    await Payment.exists({
+      promoCode,
+      applicationId: { $ne: applicationId },
+      createdAt: { $gte: since },
+      $or: [{ status: PAYMENT_STATUS.PENDING }, { gatewayResponseCode: expiredCode }],
+    }),
+  );
+};
+
 // Chuyển trạng thái có điều kiện (chỉ khi đang ở `expectedStatus`) — chống xử lý trùng return/IPN.
 const transitionStatus = async (id, expectedStatus, updateData, { session } = {}) => {
   return Payment.findOneAndUpdate(
@@ -114,6 +126,7 @@ module.exports = {
   create,
   findByTxnRef,
   releasePending,
+  isPromoHeld,
   transitionStatus,
   findByTutorUserIdPage,
   findPageForAdmin,

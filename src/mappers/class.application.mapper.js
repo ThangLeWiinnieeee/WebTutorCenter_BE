@@ -132,9 +132,11 @@ class ClassApplicationMapper {
     // Luồng mới: đã duyệt (approved) CHƯA đủ để mở khóa — phải đã thanh toán phí nhận lớp (feePaid).
     const isApproved = application.status === CLASS_APPLICATION_STATUS.APPROVED;
     const feePaid = Boolean(application.feePaid);
-    const isUnlocked = isApproved && feePaid;
+    // Lớp bị admin gỡ → khóa lại, không cho vào điểm danh hay đóng phí nữa.
+    const isRemoved = Boolean(classItem.deletedAt);
+    const isUnlocked = isApproved && feePaid && !isRemoved;
     // Đã duyệt nhưng chưa trả phí → FE hiện nút "Thanh toán phí nhận lớp" kèm số tiền.
-    const needsFeePayment = isApproved && !feePaid;
+    const needsFeePayment = isApproved && !feePaid && !isRemoved;
     const feeAmount = computeClassFee(classItem.finalFeePerMonth ?? classItem.feePerMonth);
 
     const publicInfo = {
@@ -159,6 +161,7 @@ class ClassApplicationMapper {
       status: classItem.status || "open",
       completedByPoster: Boolean(classItem.completedByPoster),
       completedByTutor: Boolean(classItem.completedByTutor),
+      isRemoved,
       createdAt: classItem.createdAt,
     };
 

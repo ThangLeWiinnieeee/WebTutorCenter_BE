@@ -73,6 +73,11 @@ test("password recovery không phân biệt email local, Google hoặc không t�
   assert.deepStrictEqual(localResult, mailFailureResult);
   assert.deepStrictEqual(sentEmails, [email]);
 
+  // "Gửi lại OTP" cũng không được lộ email nào có tài khoản
+  user = null;
+  const resend = await authService.resendOtp({ email, type: "forgot_password" });
+  assert.deepStrictEqual(resend, unknownResult);
+
   user = null;
   otpDoc = null;
   const unknownError = await getError(() => authService.verifyForgotPasswordOtp({ email, otp: "111111" }));

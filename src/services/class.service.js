@@ -30,6 +30,7 @@ const { TUTOR_STATUS, SUBJECT_AFFINITY } = require("../constants/tutor");
 const { buildPagination } = require("../utils/pagination");
 const { generateUniqueCode } = require("../utils/code");
 const { withTransaction } = require("../utils/transaction");
+const { minClassStartDate } = require("../utils/classStartDate");
 
 let cachedPricingConfig = null;
 let pricingConfigCachedAt = 0;
@@ -132,14 +133,10 @@ const calculateFee = (payload, configDoc) => {
   return { feePerSession, feePerMonth };
 };
 
-const MIN_START_LEAD_DAYS = 2;
 // Kiểm tra ngày bắt đầu lớp cách hôm nay tối thiểu 2 ngày
 const ensureStartDateLeadTime = (startDate) => {
   const picked = new Date(startDate);
-  const minStart = new Date();
-  minStart.setUTCHours(0, 0, 0, 0);
-  minStart.setUTCDate(minStart.getUTCDate() + MIN_START_LEAD_DAYS);
-  if (Number.isNaN(picked.getTime()) || picked.getTime() < minStart.getTime()) {
+  if (Number.isNaN(picked.getTime()) || picked < minClassStartDate()) {
     throw new AppError(MESSAGE.CLASS_START_DATE_TOO_SOON, HTTP_STATUS.BAD_REQUEST);
   }
 };
@@ -189,12 +186,32 @@ const buildClassData = async (payload, userId) => {
   return { data, promoDoc };
 };
 
-// Báo giá học phí cho lớp theo tham số đầu vào
-const quoteClass = async (payload) => {
+// Học phí khi sửa bài: giữ mã ưu đãi ban đầu, tính lại số tiền giảm theo học phí mới
+const priceEditedClass = async (payload, configDoc, promoCode) => {
+  const pricing = calculateFee(payload, configDoc);
+  const promo = promoCode ? await promoRepository.findByCode(promoCode) : null;
+  const promoDiscount = promo ? promoService.computeDiscount(promo, pricing.feePerMonth) : 0;
+  return {
+    ...pricing,
+    promoCode: promoCode || null,
+    promoDiscount,
+    finalFeePerMonth: Math.max(0, pricing.feePerMonth - promoDiscount),
+  };
+};
+
+// Báo giá học phí; có classId = báo giá khi sửa bài của chính mình (kèm giảm giá của mã đã áp)
+const quoteClass = async ({ classId, ...payload }, userId) => {
   await ensureLocationValid(payload.provinceCode, payload.districtCode);
   const configDoc = await loadPricingConfigDoc();
   ensurePricingInputValid(payload, configDoc);
-  return calculateFee(payload, configDoc);
+  if (!classId) return calculateFee(payload, configDoc);
+
+  const classItem = await classRepository.findById(classId);
+  if (!classItem) throw new AppError(MESSAGE.CLASS_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
+  if (String(classItem.createdBy) !== String(userId)) {
+    throw new AppError(MESSAGE.CLASS_EDIT_FORBIDDEN, HTTP_STATUS.FORBIDDEN);
+  }
+  return priceEditedClass(payload, configDoc, classItem.promoCode);
 };
 
 // Kiểm tra người dùng có quyền xem thông tin nhạy cảm của lớp (SĐT/địa chỉ chi tiết)
@@ -216,10 +233,14 @@ const checkCanViewSensitiveDetails = async (classItem, user) => {
   return false;
 };
 
-// Chặn người ngoài mở chi tiết lớp đã bị khoá (đã chọn/ghép gia sư); chỉ người đăng, admin, gia sư tham gia được xem
+// Chặn người ngoài mở chi tiết lớp mời đích danh hoặc đã bị khoá (đã chọn/ghép gia sư); chỉ người đăng, admin, gia sư tham gia được xem
 const ensureCanViewLockedClass = async (classItem, user) => {
-  const lockingApplication = await classApplicationRepository.findLockingByClassId(classItem._id);
-  if (!lockingApplication) return;
+  if (
+    !classItem.requestedTutorId &&
+    !(await classApplicationRepository.findLockingByClassId(classItem._id))
+  ) {
+    return;
+  }
 
   if (user?.role === "admin") return;
   const createdById = classItem.createdBy?._id || classItem.createdBy;
@@ -552,7 +573,11 @@ const getMyPostedClasses = async (userId, query = {}) => {
       // Gia sư đã được admin duyệt nhận lớp (null nếu lớp chưa ghép)
       item.matchedTutor = matchedTutorByClassId[String(item.id)] || null;
       // Số buổi điểm danh hợp lệ → FE khoá nút xác nhận hoàn thành khi chưa đủ buổi
-      item.validSessionCount = validSessionCounts[String(item.id)] || 0;
+      // (lớp từng đổi gia sư: chỉ tính buổi của gia sư hiện tại)
+      const sessionsByTutor = validSessionCounts[String(item.id)] || {};
+      item.validSessionCount = item.matchedTutor
+        ? sessionsByTutor[String(item.matchedTutor.id)] || 0
+        : Object.values(sessionsByTutor).reduce((sum, count) => sum + count, 0);
       // Người đăng đã đánh giá gia sư của lớp này chưa (chỉ ý nghĩa khi lớp đã hoàn thành)
       item.reviewed = reviewedIds.has(String(item.id));
       // Lớp mời gia sư trực tiếp: gia sư được mời + trạng thái lời mời (đồng ý/từ chối + lý do)
@@ -581,6 +606,10 @@ const updatePostedClass = async (classId, userId, payload) => {
   if (activeCount > 0) {
     throw new AppError(MESSAGE.CLASS_EDIT_HAS_APPLICANTS, HTTP_STATUS.BAD_REQUEST);
   }
+  // Gia sư phải trả lời đúng nội dung lớp đã được mời.
+  if (await classApplicationRepository.countByClassId(classId, CLASS_APPLICATION_STATUS.INVITED)) {
+    throw new AppError(MESSAGE.CLASS_EDIT_INVITE_PENDING, HTTP_STATUS.BAD_REQUEST);
+  }
 
   ensureStartDateLeadTime(payload.startDate);
 
@@ -594,31 +623,13 @@ const updatePostedClass = async (classId, userId, payload) => {
   }
   const configDoc = await loadPricingConfigDoc();
   ensurePricingInputValid(payload, configDoc);
-  const pricing = calculateFee(payload, configDoc);
 
-  // Giữ nguyên mã ưu đãi ban đầu (không cho đổi khi sửa); tính lại số tiền giảm theo học phí mới
-  let promoDiscount = 0;
-  let finalFeePerMonth = pricing.feePerMonth;
-  const promoCode = classItem.promoCode || null;
-  if (promoCode) {
-    const promo = await promoRepository.findByCode(promoCode);
-    if (promo) {
-      promoDiscount = promoService.computeDiscount(promo, pricing.feePerMonth);
-      finalFeePerMonth = Math.max(0, pricing.feePerMonth - promoDiscount);
-    }
-  }
-
-  const editable = { ...payload };
-  delete editable.promoCode; // không cho sửa mã ưu đãi qua chức năng sửa bài
-
+  // priceEditedClass đứng cuối: mã ưu đãi gốc ghi đè promoCode client gửi lên
   const data = {
-    ...editable,
+    ...payload,
     provinceName: province.name,
     districtName: district.name,
-    ...pricing,
-    promoCode,
-    promoDiscount,
-    finalFeePerMonth,
+    ...(await priceEditedClass(payload, configDoc, classItem.promoCode)),
   };
   const updated = await classRepository.update(classId, data);
   return await maskClassItem(updated, { id: userId });
@@ -750,7 +761,10 @@ const confirmClassCompletion = async (userId, classId) => {
     }
     // ponytail: ngưỡng = chỉ tiêu 1 kỳ điểm danh (sessionsPerWeek × 4 tuần); đổi quy tắc ở đúng dòng này.
     const requiredSessions = freshClass.sessionsPerWeek * ATTENDANCE_LIMITS.WEEKS_PER_PERIOD;
-    const validSessions = await attendanceRepository.countValidSessionsByClassId(classId, { session });
+    const validSessions = await attendanceRepository.countValidSessionsByClassId(classId, {
+      session,
+      tutorId: freshApprovedApp.tutorId?._id,
+    });
     if (validSessions < requiredSessions) {
       throw new AppError(
         `${MESSAGE.CLASS_COMPLETE_NOT_ENOUGH_SESSIONS} (${validSessions}/${requiredSessions} buổi).`,

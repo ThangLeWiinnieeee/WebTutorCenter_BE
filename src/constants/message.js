@@ -11,6 +11,8 @@ const MESSAGE = {
 
   // User
   USER_NOT_FOUND: "Không tìm thấy người dùng",
+  TUTOR_IDENTITY_LOCKED:
+    "Gia sư không thể tự đổi họ tên, giới tính, ngày sinh. Vui lòng liên hệ admin để được hỗ trợ.",
   UPDATE_PROFILE_SUCCESS: "Cập nhật thông tin cá nhân thành công",
   CHANGE_PASSWORD_SUCCESS: "Đổi mật khẩu thành công. Vui lòng đăng nhập lại.",
   CURRENT_PASSWORD_INCORRECT: "Mật khẩu hiện tại không đúng",
@@ -193,6 +195,7 @@ const MESSAGE = {
   CLASS_COMPLETE_SUCCESS: "Đã xác nhận hoàn thành lớp",
   CLASS_TRASH_SUCCESS: "Đã chuyển bài đăng vào thùng rác",
   CLASS_EDIT_FORBIDDEN: "Bạn không có quyền sửa bài đăng này.",
+  CLASS_EDIT_INVITE_PENDING: "Gia sư được mời chưa trả lời nên chưa thể sửa bài đăng.",
   CLASS_EDIT_ONLY_OPEN: "Chỉ có thể sửa bài đăng khi đang mở (chưa ghép gia sư).",
   CLASS_EDIT_HAS_APPLICANTS: "Không thể sửa bài đăng khi đã có gia sư ứng tuyển. Vui lòng xử lý đơn trước.",
   CLASS_DELETE_FORBIDDEN: "Bạn không có quyền xóa bài đăng này.",
@@ -237,6 +240,7 @@ const MESSAGE = {
   CCCD_UPLOAD_FAILED: "Không thể lưu ảnh CCCD an toàn, vui lòng thử lại sau.",
   CCCD_RESPONSE_INVALID: "Dịch vụ quét CCCD trả về dữ liệu không hợp lệ",
   CCCD_CONFIG_MISSING: "Cấu hình bảo mật quét CCCD chưa hợp lệ",
+  CCCD_ALREADY_USED: "CCCD này đã được dùng để đăng ký một tài khoản gia sư khác",
   CCCD_RECEIPT_INVALID: "Kết quả quét đã hết hạn hoặc không khớp, vui lòng quét lại CCCD",
 
   // Tutor admin
@@ -272,6 +276,7 @@ const MESSAGE = {
   PROMO_NOT_EXISTS: "Mã ưu đãi không tồn tại",
   PROMO_INACTIVE: "Mã ưu đãi đã ngừng áp dụng",
   PROMO_NOT_OWNED: "Mã này không thuộc về bạn",
+  PROMO_HELD_BY_PAYMENT: "Mã này đang dùng cho một giao dịch khác, vui lòng thử lại sau 30 phút",
   PROMO_NOT_STARTED: "Mã ưu đãi chưa có hiệu lực",
   PROMO_EXPIRED: "Mã ưu đãi đã hết hạn",
   PROMO_USAGE_EXCEEDED: "Mã ưu đãi đã hết lượt sử dụng",

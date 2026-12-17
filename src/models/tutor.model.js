@@ -38,6 +38,8 @@ const cccdVerificationSchema = new mongoose.Schema(
     qrDecoded: { type: Boolean, default: false },
     qrOcrMatch: { type: Boolean, default: null },
     profileMatch: { type: Boolean, default: null },
+    // HMAC của số CCCD, null khi không đọc được số (hoặc hồ sơ cũ)
+    idNumberHash: { type: String, default: null },
     verifiedAt: { type: Date, required: true },
   },
   { _id: false }

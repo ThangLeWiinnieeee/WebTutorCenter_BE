@@ -1,4 +1,5 @@
 const userRepository = require("../repositories/user.repository");
+const tutorRepository = require("../repositories/tutor.repository");
 const { deleteAvatarFromCloudinary } = require("../utils/upload");
 const MESSAGE = require("../constants/message");
 const HTTP_STATUS = require("../constants/status");
@@ -6,6 +7,21 @@ const AppError = require("../utils/AppError");
 const { UserMapper } = require("../mappers");
 const { hashPassword, comparePassword } = require("../utils/hash");
 const ACCOUNT_TYPE = require("../constants/accountType");
+const { TUTOR_STATUS } = require("../constants/tutor");
+
+// Họ tên, giới tính, ngày sinh của gia sư đã được đối chiếu CCCD khi duyệt → không cho tự đổi.
+// Trường còn trống vẫn điền được.
+const ensureIdentityUnchanged = async (userId, next) => {
+  const tutor = await tutorRepository.findByUserId(userId);
+  if (!tutor || tutor.status === TUTOR_STATUS.REJECTED) return;
+  const user = await userRepository.findById(userId);
+  const day = (value) => value && new Date(value).toISOString().slice(0, 10);
+  const changed =
+    (user?.fullName && next.fullName !== undefined && next.fullName !== user.fullName) ||
+    (user?.gender && next.gender !== undefined && next.gender !== user.gender) ||
+    (user?.dateOfBirth && next.dateOfBirth !== undefined && day(next.dateOfBirth) !== day(user.dateOfBirth));
+  if (changed) throw new AppError(MESSAGE.TUTOR_IDENTITY_LOCKED, HTTP_STATUS.UNPROCESSABLE_ENTITY);
+};
 
 // Lấy thông tin tài khoản theo id
 const getUserInfo = async (userId) => {
@@ -36,6 +52,7 @@ const uploadAvatar = async (userId, avatarUrl) => {
 
 // Cập nhật thông tin cá nhân của người dùng
 const updateProfile = async (userId, { fullName, phone, gender, dateOfBirth, avatar }) => {
+  await ensureIdentityUnchanged(userId, { fullName, gender, dateOfBirth });
   const updateData = { fullName };
   if (phone !== undefined) {
     updateData.phone = phone || null;

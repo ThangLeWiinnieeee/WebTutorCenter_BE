@@ -18,6 +18,7 @@ const initiateClassFeeSchema = Joi.object({
       "any.only": "Cổng thanh toán không hợp lệ",
       "any.required": "Vui lòng chọn cổng thanh toán",
     }),
+  promoCode: Joi.string().trim().max(50).allow("", null).optional(),
 });
 
 module.exports = {

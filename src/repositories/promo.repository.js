@@ -63,7 +63,8 @@ const deleteById = (id) => Promo.findOneAndDelete({ _id: id, deletedAt: { $ne: n
 // Xoá vĩnh viễn toàn bộ voucher cá nhân của một user (không đụng mã toàn cục)
 const deleteByOwnerUserId = (ownerUserId) => Promo.deleteMany({ ownerUserId });
 
-// Tăng số lượt đã dùng của mã
+// Tăng số lượt đã dùng của mã. Không đụng updatedAt: caller so updatedAt để biết admin có vừa sửa mã
+// hay không, người khác dùng mã cùng lúc không được tính là sửa.
 const incrementUsed = (id, { session, expectedUpdatedAt } = {}) =>
   Promo.findOneAndUpdate(
     {
@@ -82,7 +83,7 @@ const incrementUsed = (id, { session, expectedUpdatedAt } = {}) =>
       },
     },
     { $inc: { usedCount: 1 } },
-    { new: true, session },
+    { new: true, session, timestamps: false },
   );
 
 // Trả lại một lượt dùng (bài đăng dùng mã bị xóa khi chưa học buổi nào)
@@ -90,7 +91,7 @@ const refundUsed = (code, { session } = {}) =>
   Promo.updateOne(
     { code: normalizeCode(code), usedCount: { $gt: 0 } },
     { $inc: { usedCount: -1 } },
-    { session },
+    { session, timestamps: false },
   );
 
 // Voucher cá nhân của một user (kho mã), mới nhất trước

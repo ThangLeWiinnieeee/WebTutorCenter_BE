@@ -28,6 +28,11 @@ const paymentSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    // Voucher cá nhân đã trừ vào amount; chỉ tính là đã dùng khi thanh toán thành công
+    promoCode: {
+      type: String,
+      default: null,
+    },
     // Cổng thanh toán đã dùng cho giao dịch này
     provider: {
       type: String,

@@ -7,6 +7,7 @@ const classService = require("../src/services/class.service");
 const tutorService = require("../src/services/tutor.service");
 const outboxService = require("../src/services/outbox.service");
 const learnerAffinityService = require("../src/services/learnerAffinity.service");
+const attendanceService = require("../src/services/attendance.service");
 const classRepository = require("../src/repositories/class.repository");
 const applicationRepository = require("../src/repositories/class.application.repository");
 const tutorRepository = require("../src/repositories/tutor.repository");
@@ -46,6 +47,10 @@ const stub = (t, application) => {
   returns(classRepository, "guardOpen", classItem);
   returns(classRepository, "guardMatched", classItem);
   returns(classRepository, "openToPublic", classItem);
+  returns(classRepository, "transitionStatus", classItem);
+  returns(attendanceService, "handleApplicationCancelled", null);
+  returns(applicationRepository, "guardFeePayment", full);
+  returns(tutorRepository, "decrementClassStats", null);
   returns(applicationRepository, "findById", full);
   returns(applicationRepository, "findLockingByClassId", null);
   returns(applicationRepository, "findByClassAndTutor", null);
@@ -77,7 +82,7 @@ const actions = [
   ["gia sư ứng tuyển", { status: "pending" }, () => applicationService.applyForClass("tutor-u1", "cls-1")],
   ["người đăng chọn gia sư", { status: "pending" }, () => applicationService.selectApplicant("poster-1", "cls-1", "app-1")],
   ["gia sư hủy đơn đang chờ", { status: "pending" }, () => applicationService.cancelApplication("tutor-u1", "app-1", "Bận")],
-  ["gia sư xin hủy đơn đã duyệt", { status: "approved" }, () => applicationService.cancelApplication("tutor-u1", "app-1", "Bận")],
+  ["gia sư hủy đơn đã duyệt, chưa đóng phí", { status: "approved" }, () => applicationService.cancelApplication("tutor-u1", "app-1", "Bận")],
   ["gia sư nhận lời mời", { status: "invited", origin: "invite" }, () => applicationService.acceptInvitation("tutor-u1", "app-1")],
   ["gia sư từ chối lời mời", { status: "invited", origin: "invite" }, () => applicationService.declineInvitation("tutor-u1", "app-1", "Bận")],
 ];

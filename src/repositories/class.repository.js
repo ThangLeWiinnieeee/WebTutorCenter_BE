@@ -242,11 +242,11 @@ const findByIdPopulated = async (id) => {
 };
 
 // Xóa mềm: đưa bài đăng vào thùng rác
-const softDelete = async (id, adminUserId) => {
+const softDelete = async (id, adminUserId, { session } = {}) => {
   return await ClassModel.findOneAndUpdate(
     { _id: id, ...NOT_DELETED },
     { deletedAt: new Date(), deletedBy: adminUserId },
-    { new: true },
+    { new: true, session },
   ).lean();
 };
 

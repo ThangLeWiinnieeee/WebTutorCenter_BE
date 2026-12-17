@@ -185,7 +185,7 @@ const classSchema = new mongoose.Schema(
       default: null,
     },
     // Đã gửi nhắc "chưa chọn gia sư, lớp sắp bắt đầu" cho người đăng (gửi 1 lần).
-    // null = chưa nhắc; job classLifecycle set khi còn <= 2 ngày tới ngày bắt đầu mà chưa chọn.
+    // null = chưa nhắc; job classLifecycle set khi còn <= 1 ngày tới ngày bắt đầu mà chưa chọn.
     selectionReminderSentAt: {
       type: Date,
       default: null,

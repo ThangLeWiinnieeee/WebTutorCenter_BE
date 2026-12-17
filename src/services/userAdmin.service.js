@@ -10,6 +10,14 @@ const { UserMapper } = require("../mappers");
 const { buildPagination } = require("../utils/pagination");
 const { diacriticInsensitiveRegex } = require("../utils/search");
 const { withTransaction } = require("../utils/transaction");
+const { revokeAccessTokens } = require("../utils/token");
+const { disconnectUser, emitToUser } = require("../configs/socket");
+
+// Khóa/xóa tài khoản → phiên đang mở bị đăng xuất ngay ở lần gọi API kế tiếp.
+const endActiveSessions = (userId) => {
+  revokeAccessTokens(userId);
+  disconnectUser(userId);
+};
 
 // Dựng bộ lọc tìm kiếm người dùng cho admin (tên/email/điện thoại + vai trò/trạng thái)
 const buildUserFilters = ({ keyword, role, isActive, isVerified }) => {
@@ -56,6 +64,10 @@ const updateAdminUser = async (adminUserId, targetUserId, payload) => {
   }
   const user = await userRepository.updateByAdmin(targetUserId, updateData);
   if (!user) throw new AppError(MESSAGE.USER_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
+  if (payload.role !== undefined) {
+    revokeAccessTokens(targetUserId);
+    emitToUser(targetUserId, "user:role_changed");
+  }
   return UserMapper.toDTO(user);
 };
 
@@ -66,6 +78,7 @@ const updateAdminUserStatus = async (adminUserId, targetUserId, isActive) => {
   }
   const user = await userRepository.updateStatus(targetUserId, isActive);
   if (!user) throw new AppError(MESSAGE.USER_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
+  if (!isActive) endActiveSessions(targetUserId);
   return UserMapper.toDTO(user);
 };
 
@@ -102,6 +115,7 @@ const softDeleteAdminUser = async (adminUserId, targetUserId) => {
     }
     return deleted;
   });
+  endActiveSessions(targetUserId);
   return UserMapper.toDTO(user);
 };
 

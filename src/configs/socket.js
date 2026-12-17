@@ -51,10 +51,15 @@ const emitToUser = (userId, event, payload) => {
   io.to(userRoom(userId)).emit(event, payload);
 };
 
+// Ngắt mọi kết nối realtime của một người dùng (tài khoản bị khóa/xóa)
+const disconnectUser = (userId) => {
+  if (io) io.in(userRoom(userId)).disconnectSockets(true);
+};
+
 // Phát sự kiện tới tất cả admin
 const emitToAdmins = (event, payload) => {
   if (!io) return;
   io.to(ADMIN_ROOM).emit(event, payload);
 };
 
-module.exports = { initSocket, getIO, emitToUser, emitToAdmins };
+module.exports = { initSocket, getIO, emitToUser, emitToAdmins, disconnectUser };

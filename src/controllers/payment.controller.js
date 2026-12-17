@@ -29,6 +29,7 @@ const initiateClassFee = async (req, res, next) => {
     const ipAddr = String(req.ip || "127.0.0.1").replace(/^::ffff:/, "");
     const result = await paymentService.initiateClassFeePayment(req.user.id, req.body.applicationId, {
       providerKey,
+      promoCode: req.body.promoCode,
       ipAddr,
       returnUrl: `${base}/return`,
       ipnUrl: `${base}/ipn`,

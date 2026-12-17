@@ -1,4 +1,4 @@
-const { randomUUID } = require("node:crypto");
+const { createHmac, randomUUID } = require("node:crypto");
 const jwt = require("jsonwebtoken");
 
 const cloudinary = require("../configs/cloudinary");
@@ -61,6 +61,13 @@ const receiptSecret = () => {
   return secret;
 };
 
+// Chỉ lưu mã băm có khóa của số CCCD, đủ để phát hiện trùng mà không giữ số thật.
+// shortcut: dùng chung CCCD_RECEIPT_SECRET, đổi secret thì không so được với hồ sơ cũ nữa.
+const hashIdNumber = (idNumber) =>
+  /^\d{12}$/.test(idNumber || "")
+    ? createHmac("sha256", receiptSecret()).update(`cccd-id:${idNumber}`).digest("hex")
+    : null;
+
 const verificationSummary = (verification) => ({
   decision: verification.decision,
   reasons: Array.isArray(verification.reasons) ? verification.reasons : [],
@@ -70,6 +77,7 @@ const verificationSummary = (verification) => ({
   qrDecoded: Boolean(verification.checks?.qrDecoded),
   qrOcrMatch: verification.checks?.qrOcrMatch ?? null,
   profileMatch: verification.checks?.profileMatch ?? null,
+  idNumberHash: hashIdNumber(verification.extracted?.idNumber),
 });
 
 const createVerificationReceipt = ({ userId, frontUrl, backUrl, verification }) =>

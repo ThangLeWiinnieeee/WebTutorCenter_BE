@@ -11,11 +11,14 @@ class TutorMapper {
     const teachingAreas = TutorMapper._resolveTeachingAreas(tutor.teachingAreas);
     const currentArea = TutorMapper._resolveCurrentArea(tutor.currentArea);
 
+    // Mã băm số CCCD chỉ dùng nội bộ để dò trùng.
+    const { idNumberHash, ...cccdVerification } =
+      tutor.cccdVerification?.toObject?.() ?? tutor.cccdVerification ?? {};
     const documents = options.includeDocuments
       ? {
           cccdFrontImage: tutor.cccdFrontImage || null,
           cccdBackImage: tutor.cccdBackImage || null,
-          cccdVerification: tutor.cccdVerification || null,
+          cccdVerification: tutor.cccdVerification ? cccdVerification : null,
           studentCardFrontImage: tutor.studentCardFrontImage || null,
           studentCardBackImage: tutor.studentCardBackImage || null,
           certificateImages: tutor.certificateImages || [],
