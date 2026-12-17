@@ -2,7 +2,7 @@ const { CLASS_APPLICATION_STATUS } = require("../constants/classApplication");
 const { computeClassFee } = require("../constants/payment");
 
 class ClassApplicationMapper {
-  // Chuyển một đơn nhận lớp thành DTO đầy đủ (cho admin)
+  // DTO đầy đủ, có SĐT/email của cả hai bên → CHỈ trả cho admin
   static toDTO(application) {
     if (!application) return null;
 
@@ -103,8 +103,9 @@ class ClassApplicationMapper {
     return applications.map((a) => this.toApplicantDTO(a));
   }
 
-  // DTO gia sư đã được duyệt nhận lớp, kèm SĐT liên hệ (chỉ cho người đăng/admin)
-  static toMatchedTutorDTO(application) {
+  // DTO gia sư đã được duyệt nhận lớp. Người đăng chỉ thấy SĐT khi gia sư đã trả phí nhận lớp
+  // (nếu không hai bên liên hệ thẳng, bỏ qua bước thu phí); admin luôn thấy.
+  static toMatchedTutorDTO(application, canViewPhone = application?.feePaid) {
     if (!application) return null;
     const tutor = application.tutorId || {};
     const tutorUser = tutor.userId || {};
@@ -114,7 +115,7 @@ class ClassApplicationMapper {
       fullName: tutorUser.fullName ?? null,
       avatar: tutorUser.avatar ?? null,
       gender: tutorUser.gender ?? null,
-      phone: tutor.phone ?? null,
+      phone: canViewPhone ? tutor.phone ?? null : null,
       subjects: tutor.subjects ?? [],
       occupationStatus: tutor.occupationStatus ?? null,
       schoolName: tutor.schoolName ?? null,

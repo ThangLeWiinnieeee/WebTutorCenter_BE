@@ -527,7 +527,7 @@ const getMyPostedClasses = async (userId, query = {}) => {
     // Đơn mời gia sư trực tiếp (origin=invite) → hiển thị kết quả mời (đồng ý/từ chối + lý do)
     classApplicationRepository.findInviteByClassIds(classIds),
   ]);
-  // Map { classId: thông tin gia sư đã ghép (kèm SĐT) } để gắn vào từng bài đăng
+  // Map { classId: thông tin gia sư đã ghép } để gắn vào từng bài đăng
   const matchedTutorByClassId = approvedApps.reduce((acc, app) => {
     const tutor = ClassApplicationMapper.toMatchedTutorDTO(app);
     if (tutor) acc[String(app.classId)] = tutor;
@@ -666,7 +666,7 @@ const getClassById = async (id, user) => {
 
   const dto = await maskClassItem(classItem, user);
 
-  // Người đăng (chủ bài) hoặc admin xem bài đã ghép → kèm thông tin + SĐT gia sư đã nhận lớp.
+  // Người đăng (chủ bài) hoặc admin xem bài đã ghép → kèm thông tin gia sư đã nhận lớp.
   // Người khác (khách, gia sư) không thấy để tránh lộ liên hệ riêng tư của gia sư.
   if (dto) {
     const createdById = classItem.createdBy?._id || classItem.createdBy;
@@ -674,7 +674,9 @@ const getClassById = async (id, user) => {
     const isAdmin = user?.role === "admin";
     if (isOwner || isAdmin) {
       const approvedApp = await classApplicationRepository.findApprovedByClassId(classItem._id);
-      dto.matchedTutor = approvedApp ? ClassApplicationMapper.toMatchedTutorDTO(approvedApp) : null;
+      dto.matchedTutor = approvedApp
+        ? ClassApplicationMapper.toMatchedTutorDTO(approvedApp, isAdmin || approvedApp.feePaid)
+        : null;
     }
   }
   return dto;
