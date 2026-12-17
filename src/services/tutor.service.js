@@ -38,7 +38,7 @@ const markTrusted = (dtos, trustedSet) => {
   return dtos;
 };
 
-// Đăng ký hồ sơ gia sư (kiểm tra môn học, năm tốt nghiệp, tạo hồ sơ chờ duyệt)
+// Đăng ký hồ sơ gia sư, hoặc nộp lại hồ sơ đã bị từ chối (kiểm tra môn học, năm tốt nghiệp → chờ duyệt)
 const registerTutor = async (userId, tutorData) => {
   const user = await userRepository.findById(userId);
   if (!user) {
@@ -46,7 +46,7 @@ const registerTutor = async (userId, tutorData) => {
   }
 
   const existing = await tutorRepository.findByUserId(userId);
-  if (existing) {
+  if (existing && existing.status !== TUTOR_STATUS.REJECTED) {
     throw new AppError(MESSAGE.TUTOR_ALREADY_REGISTERED, HTTP_STATUS.CONFLICT);
   }
 
@@ -94,7 +94,17 @@ const registerTutor = async (userId, tutorData) => {
     tutorData.studentCardBackImage = null;
   }
 
-  const tutor = await tutorRepository.create({ userId, ...tutorData });
+  // Chỉ chuyển khi hồ sơ vẫn đang bị từ chối → bấm gửi 2 lần thì lần sau nhận 409.
+  const tutor = existing
+    ? await tutorRepository.transitionStatus(existing._id, TUTOR_STATUS.REJECTED, {
+        ...tutorData,
+        status: TUTOR_STATUS.PENDING,
+        rejectionReason: null,
+      })
+    : await tutorRepository.create({ userId, ...tutorData });
+  if (!tutor) {
+    throw new AppError(MESSAGE.TUTOR_ALREADY_REGISTERED, HTTP_STATUS.CONFLICT);
+  }
 
   await notificationService.createNotification({
     userId,
