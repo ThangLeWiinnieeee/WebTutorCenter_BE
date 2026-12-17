@@ -134,6 +134,16 @@ const guardOpen = async (id, { session } = {}) => {
   ).lean();
 };
 
+// Lời mời không thành → bỏ gia sư được mời để bài lên danh sách công khai/feed.
+// Trả null nếu bài không còn mở.
+const openToPublic = async (id, { session } = {}) => {
+  return ClassModel.findOneAndUpdate(
+    { _id: id, status: CLASS_STATUS.OPEN, ...NOT_DELETED },
+    { $set: { requestedTutorId: null } },
+    { new: true, session },
+  ).lean();
+};
+
 const guardMatched = async (id, { session } = {}) => {
   return ClassModel.findOneAndUpdate(
     { _id: id, status: CLASS_STATUS.MATCHED, ...NOT_DELETED },
@@ -322,6 +332,7 @@ module.exports = {
   updateStatus,
   transitionStatus,
   guardOpen,
+  openToPublic,
   guardMatched,
   confirmCompletionBy,
   markSelectionReminderSent,

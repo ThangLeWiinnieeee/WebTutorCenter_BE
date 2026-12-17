@@ -3,7 +3,7 @@ const classApplicationRepository = require("../repositories/class.application.re
 const tutorRepository = require("../repositories/tutor.repository");
 const outboxService = require("./outbox.service");
 const { NOTIFICATION_TYPES } = require("../constants/notification");
-const { CLASS_APPLICATION_STATUS } = require("../constants/classApplication");
+const { CLASS_APPLICATION_STATUS, CLASS_APPLICATION_ORIGIN } = require("../constants/classApplication");
 const { CLASS_STATUS } = require("../constants/class");
 const AppError = require("../utils/AppError");
 const MESSAGE = require("../constants/message");
@@ -142,6 +142,10 @@ const rejectClassApplication = async (applicationId, rejectionReason) => {
     if (!transitioned) {
       throw new AppError(MESSAGE.CLASS_APPLICATION_NOT_SELECTED_STATUS, HTTP_STATUS.CONFLICT);
     }
+    // Lớp mời đích danh không có danh sách ứng tuyển để chọn lại → chuyển bài thành công khai.
+    const published =
+      application.origin === CLASS_APPLICATION_ORIGIN.INVITE &&
+      (await classRepository.openToPublic(classItem._id, { session }));
     await outboxService.enqueueNotification({
       dedupeKey: `class-application:${applicationId}:rejected:tutor`,
       userId: tutorUserId,
@@ -152,7 +156,7 @@ const rejectClassApplication = async (applicationId, rejectionReason) => {
       dedupeKey: `class-application:${applicationId}:rejected:poster`,
       userId: posterUserId,
       type: NOTIFICATION_TYPES.CLASS_APPLICATION_REJECTED,
-      message: `Gia sư bạn chọn cho lớp ${classItem.classCode} (Môn: ${classItem.subject}) đã bị admin từ chối. Vui lòng chọn gia sư khác trong danh sách ứng tuyển.`,
+      message: `Gia sư bạn chọn cho lớp ${classItem.classCode} (Môn: ${classItem.subject}) đã bị admin từ chối. ${published ? "Bài đăng đã chuyển sang công khai để gia sư khác ứng tuyển." : "Vui lòng chọn gia sư khác trong danh sách ứng tuyển."}`,
     }, { session });
   });
 
