@@ -65,7 +65,7 @@ const createPaymentUrl = async ({ amount, txnRef, orderInfo, ipAddr, returnUrl }
     vnp_ReturnUrl: returnUrl,
     vnp_IpAddr: ipAddr,
     vnp_CreateDate: formatVnpDate(now),
-    // Link hết hạn sau 15' — khớp TTL nhả giao dịch pending ở payment.service.
+    // Link hết hạn sau 15'
     vnp_ExpireDate: formatVnpDate(new Date(now.getTime() + 15 * 60 * 1000)),
   };
   params = sortObject(params);
@@ -82,6 +82,7 @@ const parseReturn = async (query) => {
   delete params.vnp_SecureHashType;
   const valid = Boolean(secureHash) && secureHash === sign(sortObject(params), hashSecret);
   return {
+    verified: valid,
     txnRef: query.vnp_TxnRef,
     amount: Number(query.vnp_Amount || 0) / 100, // về VND thường để đối chiếu
     success: valid && query.vnp_ResponseCode === "00" && query.vnp_TransactionStatus === "00",

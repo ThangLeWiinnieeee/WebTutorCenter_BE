@@ -64,7 +64,7 @@ const approveClassApplication = async (applicationId) => {
     const transitioned = await classApplicationRepository.transitionStatus(
       applicationId,
       CLASS_APPLICATION_STATUS.SELECTED,
-      { status: CLASS_APPLICATION_STATUS.APPROVED },
+      { status: CLASS_APPLICATION_STATUS.APPROVED, approvedAt: new Date() },
       { session },
     );
     if (!transitioned) {
@@ -89,7 +89,7 @@ const approveClassApplication = async (applicationId) => {
     await classApplicationRepository.markNotSelected(peers.map((peer) => peer._id), { session });
     await tutorRepository.update(
       tutor._id,
-      { $inc: { totalClassesAccepted: 1, classesAcceptedThisMonth: 1 } },
+      { $inc: { totalClassesAccepted: 1 } },
       { session },
     );
 

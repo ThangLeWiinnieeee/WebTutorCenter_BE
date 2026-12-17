@@ -57,14 +57,30 @@ const paymentReturn = async (req, res) => {
   return res.redirect(`${CLIENT_URL}/my-classes?${params.toString()}`);
 };
 
-// IPN/callback server-to-server của cổng (MoMo/ZaloPay). Localhost sandbox không nhận được,
-// nguồn quyết định là redirect + query. Ở đây chỉ ACK để cổng không retry-spam.
-// ponytail: no-op ACK; xử lý IPN thật khi deploy public (redirect có thể mất nếu user đóng tab).
+// IPN/callback server-to-server: cổng tự báo kết quả kể cả khi người dùng đã đóng tab.
+// Dùng chung handleReturn với redirect; chưa ghi nhận được thì trả mã lỗi để cổng gửi lại.
 const paymentIpn = async (req, res) => {
-  if (req.params.provider === "zalopay") {
-    return res.json({ return_code: 1, return_message: "success" });
+  const { provider } = req.params;
+  let recorded = false;
+  try {
+    // ZaloPay gói dữ liệu trong chuỗi JSON `data`; VNPay gửi qua query (GET), MoMo qua body.
+    const payload = provider === "zalopay" ? JSON.parse(req.body.data) : { ...req.query, ...req.body };
+    recorded = (await paymentService.handleReturn(provider, payload)).status !== "pending";
+  } catch (err) {
+    console.error("Payment IPN error:", err);
   }
-  return res.status(HTTP_STATUS.NO_CONTENT).end();
+
+  if (provider === "vnpay") {
+    return res.json(
+      recorded
+        ? { RspCode: "00", Message: "Confirm Success" }
+        : { RspCode: "99", Message: "Not recorded" },
+    );
+  }
+  if (provider === "zalopay") {
+    return res.json({ return_code: recorded ? 1 : 0, return_message: recorded ? "success" : "retry" });
+  }
+  return res.status(recorded ? HTTP_STATUS.NO_CONTENT : HTTP_STATUS.BAD_REQUEST).end();
 };
 
 // Lấy lịch sử thanh toán của người dùng hiện tại

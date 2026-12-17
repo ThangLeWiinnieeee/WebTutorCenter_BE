@@ -1,8 +1,15 @@
 const mongoose = require("mongoose");
 const Tutor = require("../models/tutor.model");
 const { TUTOR_STATUS } = require("../constants/tutor");
+const { findHiddenIds } = require("./user.repository");
 
-const POPULATE_USER = "fullName email gender dateOfBirth avatar phone";
+const POPULATE_USER = "fullName email gender dateOfBirth avatar phone isActive deletedAt";
+
+// Gia sư được hiện công khai: hồ sơ đã duyệt và tài khoản không bị khóa/xóa.
+const publicFilter = async () => ({
+  status: TUTOR_STATUS.APPROVED,
+  userId: { $nin: await findHiddenIds() },
+});
 
 // Tìm kiếm khớp không dấu + không phân biệt hoa/thường (dùng chung toàn hệ thống).
 const {
@@ -54,9 +61,6 @@ const decrementClassStats = async (tutorId, { session } = {}) => {
           totalClassesAccepted: {
             $max: [0, { $subtract: [{ $ifNull: ["$totalClassesAccepted", 0] }, 1] }],
           },
-          classesAcceptedThisMonth: {
-            $max: [0, { $subtract: [{ $ifNull: ["$classesAcceptedThisMonth", 0] }, 1] }],
-          },
         },
       },
     ],
@@ -82,31 +86,32 @@ const countByStatus = async (status) => {
 // Lấy danh sách tất cả gia sư đã approved, sắp xếp theo totalClassesAccepted (giảm dần)
 const findAllApproved = async (page = 1, limit = 20) => {
   const skip = (page - 1) * limit;
-  const tutors = await Tutor.find({ status: TUTOR_STATUS.APPROVED })
+  const filter = await publicFilter();
+  const tutors = await Tutor.find(filter)
     .populate("userId", POPULATE_USER)
     .sort({ totalClassesAccepted: -1, createdAt: -1 })
     .skip(skip)
     .limit(limit);
   
-  const total = await Tutor.countDocuments({ status: TUTOR_STATUS.APPROVED });
+  const total = await Tutor.countDocuments(filter);
   
   return { tutors, total, page, limit };
 };
 
 // Lấy top gia sư nổi bật (sắp xếp theo tổng số lần nhận lớp)
 const findTopTutors = async (limit = 10) => {
-  return await Tutor.find({ status: TUTOR_STATUS.APPROVED })
+  return await Tutor.find(await publicFilter())
     .populate("userId", POPULATE_USER)
     .sort({ totalClassesAccepted: -1, createdAt: -1 })
     .limit(limit);
 };
 
-// Lấy top gia sư tháng hiện tại (sắp xếp theo classesAcceptedThisMonth)
-const findTopTutorsThisMonth = async (limit = 10) => {
-  return await Tutor.find({ status: TUTOR_STATUS.APPROVED })
-    .populate("userId", POPULATE_USER)
-    .sort({ classesAcceptedThisMonth: -1, totalClassesAccepted: -1 })
-    .limit(limit);
+// Các gia sư đang hiện công khai trong danh sách id cho trước
+const findPublicByIds = async (ids) => {
+  return await Tutor.find({ ...(await publicFilter()), _id: { $in: ids } }).populate(
+    "userId",
+    POPULATE_USER,
+  );
 };
 
 // Lấy gia sư mới (approved trong N ngày gần đây)
@@ -115,7 +120,7 @@ const findNewTutors = async (days = 7, limit = 10) => {
   dateThreshold.setDate(dateThreshold.getDate() - days);
   
   return await Tutor.find({
-    status: TUTOR_STATUS.APPROVED,
+    ...(await publicFilter()),
     updatedAt: { $gte: dateThreshold },
   })
     .populate("userId", POPULATE_USER)
@@ -128,7 +133,7 @@ const TRUSTED_BAYESIAN_M = 5;
 
 // Lấy _id của top gia sư uy tín nhất (xếp hạng bằng điểm Bayesian)
 const findTrustedTutorIds = async (limit = 10) => {
-  const baseMatch = { status: TUTOR_STATUS.APPROVED, reviewCount: { $gte: 1 } };
+  const baseMatch = { ...(await publicFilter()), reviewCount: { $gte: 1 } };
 
   // C = tổng số sao / tổng lượt đánh giá trên toàn bộ gia sư đã duyệt có đánh giá.
   const [global] = await Tutor.aggregate([
@@ -189,7 +194,7 @@ const searchTutors = async (filters = {}, page = 1, limit = 20, { affinity = [] 
   const skip = (safePage - 1) * limit;
 
   // Điều kiện ở cấp Tutor
-  const tutorMatch = { status: TUTOR_STATUS.APPROVED };
+  const tutorMatch = await publicFilter();
   if (filters.subject) {
     // Khớp chính xác tên môn (không dấu + không phân biệt hoa/thường)
     tutorMatch.subjects = { $regex: `^${buildDiacriticInsensitivePattern(filters.subject)}$`, $options: "i" };
@@ -392,7 +397,7 @@ module.exports = {
   findByUserId,
   lockForUpdate,
   findApprovedForReviewAdmin,
-  findTopTutorsThisMonth,
+  findPublicByIds,
   findById,
   findTrustedTutorIds,
   create,

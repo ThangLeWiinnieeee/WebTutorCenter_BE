@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const ClassModel = require("../models/class.model");
 const { CLASS_STATUS } = require("../constants/class");
 const { GENDER_OPTIONS } = require("../constants/tutor");
+const { findHiddenIds } = require("./user.repository");
 
 // Các mức trình độ cụ thể mà bài đăng có thể yêu cầu (ngoài "any")
 const SPECIFIC_TUTOR_LEVELS = ["student", "teacher"];
@@ -16,9 +17,14 @@ const VISIBLE_STATUS = {
 };
 
 // Dựng bộ lọc feed cá nhân hoá cho gia sư (môn + giới tính + trình độ + khu vực)
-const buildFeedMatchFilter = ({ subjects, genderPrefs, levelPrefs, provinceCode } = {}) => {
+const buildFeedMatchFilter = async ({ subjects, genderPrefs, levelPrefs, provinceCode } = {}) => {
   // requestedTutorId: null → ẩn lớp mời gia sư trực tiếp khỏi feed công khai
-  const filter = { ...NOT_DELETED, ...VISIBLE_STATUS, requestedTutorId: null };
+  const filter = {
+    ...NOT_DELETED,
+    ...VISIBLE_STATUS,
+    requestedTutorId: null,
+    createdBy: { $nin: await findHiddenIds() },
+  };
 
   if (subjects?.length) filter.subject = { $in: subjects };
   if (provinceCode != null) filter.provinceCode = provinceCode;
@@ -58,7 +64,13 @@ const findMany = async (filters = {}, options = {}) => {
   const limit = options.limit || 6;
   const skip = (page - 1) * limit;
   // requestedTutorId: null → ẩn lớp mời gia sư trực tiếp khỏi danh sách công khai
-  const queryFilters = { ...NOT_DELETED, ...VISIBLE_STATUS, requestedTutorId: null, ...filters };
+  const queryFilters = {
+    ...NOT_DELETED,
+    ...VISIBLE_STATUS,
+    requestedTutorId: null,
+    createdBy: { $nin: await findHiddenIds() },
+    ...filters,
+  };
   // Ẩn các lớp đã có đơn nhận (pending/approved/cancel_requested) — đồng bộ với feed gia sư
   if (options.excludeIds?.length) queryFilters._id = { $nin: options.excludeIds };
 
@@ -77,7 +89,7 @@ const findByFeedCriteria = async (criteria = {}, options = {}) => {
   const page = options.page || 1;
   const limit = options.limit || 10;
   const skip = (page - 1) * limit;
-  const filters = buildFeedMatchFilter(criteria);
+  const filters = await buildFeedMatchFilter(criteria);
   // $match trong aggregate KHÔNG tự cast string → ObjectId như find → phải tự chuyển excludeIds
   if (options.excludeIds?.length) {
     filters._id = { $nin: options.excludeIds.map((id) => new mongoose.Types.ObjectId(id)) };
@@ -105,7 +117,7 @@ const findByFeedCriteria = async (criteria = {}, options = {}) => {
 
 // Đếm số bài đăng mới (tạo từ thời điểm `since`) khớp tiêu chí cá nhân hóa
 const countByFeedCriteriaSince = async (criteria = {}, since, excludeIds = []) => {
-  const filter = buildFeedMatchFilter(criteria);
+  const filter = await buildFeedMatchFilter(criteria);
   filter.createdAt = { $gte: since };
   if (excludeIds.length) filter._id = { $nin: excludeIds };
   return await ClassModel.countDocuments(filter);
@@ -273,8 +285,8 @@ const deleteById = async (id) => {
 };
 
 // Xóa vĩnh viễn theo id (không cần ở thùng rác) — dùng cho chủ bài đăng tự xóa
-const hardDelete = async (id) => {
-  return await ClassModel.findByIdAndDelete(id).lean();
+const hardDelete = async (id, { session } = {}) => {
+  return await ClassModel.findByIdAndDelete(id, { session }).lean();
 };
 
 // Danh sách bài đăng do một người dùng tạo (bài đăng tìm gia sư của họ)

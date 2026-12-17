@@ -17,20 +17,12 @@ const updateTutorFields = async () => {
   try {
     console.log("🔄 Bắt đầu cập nhật fields cho tutor...");
 
-    const [totalResult, monthlyResult] = await Promise.all([
-      Tutor.updateMany(
-        { totalClassesAccepted: { $exists: false } },
-        { $set: { totalClassesAccepted: 0 } },
-      ),
-      Tutor.updateMany(
-        { classesAcceptedThisMonth: { $exists: false } },
-        { $set: { classesAcceptedThisMonth: 0 } },
-      ),
-    ]);
-
-    console.log(
-      `✓ Backfill totalClassesAccepted: ${totalResult.modifiedCount}, classesAcceptedThisMonth: ${monthlyResult.modifiedCount}`,
+    const totalResult = await Tutor.updateMany(
+      { totalClassesAccepted: { $exists: false } },
+      { $set: { totalClassesAccepted: 0 } },
     );
+
+    console.log(`✓ Backfill totalClassesAccepted: ${totalResult.modifiedCount}`);
   } catch (error) {
     console.error("✗ Lỗi khi cập nhật:", error);
   } finally {

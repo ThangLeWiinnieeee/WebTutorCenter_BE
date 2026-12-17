@@ -19,12 +19,13 @@ const findByTxnRef = async (txnRef, { session } = {}) => {
     .populate("classId", POPULATE_CLASS);
 };
 
-// Nhả các giao dịch pending tạo trước `before` (gia sư bỏ dở ở cổng) → failed + mã `expiredCode`,
+// Nhả giao dịch pending mà gia sư bỏ dở ở cổng → failed + mã `expiredCode`,
 // để partial unique index "1 pending / đơn" không chặn lần thanh toán lại.
-const expireStalePending = async (applicationId, before, expiredCode) => {
+const releasePending = async (applicationId, expiredCode, { session } = {}) => {
   return Payment.updateMany(
-    { applicationId, status: PAYMENT_STATUS.PENDING, createdAt: { $lt: before } },
+    { applicationId, status: PAYMENT_STATUS.PENDING },
     { $set: { status: PAYMENT_STATUS.FAILED, gatewayResponseCode: expiredCode } },
+    { session },
   );
 };
 
@@ -112,7 +113,7 @@ const aggregateRevenueByMonth = async (since) => {
 module.exports = {
   create,
   findByTxnRef,
-  expireStalePending,
+  releasePending,
   transitionStatus,
   findByTutorUserIdPage,
   findPageForAdmin,

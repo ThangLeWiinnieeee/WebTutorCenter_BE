@@ -483,9 +483,14 @@ const getClassOverview = async (userId, userRole, classId, query = {}) => {
     throw new AppError(MESSAGE.ATTENDANCE_CLASS_NOT_READY, HTTP_STATUS.BAD_REQUEST);
   }
 
+  // Buổi bắt đầu cuối kỳ trước mà chưa check-out → mở đúng kỳ đó, nếu không gia sư không thấy nút check-out.
+  const openInPrevious =
+    !query.periodId &&
+    periods[1] &&
+    (await attendanceRepository.findOpenSessionByPeriodId(periods[1]._id));
   const targetPeriod = query.periodId
     ? periods.find((p) => String(p._id) === String(query.periodId))
-    : periods[0];
+    : periods[openInPrevious ? 1 : 0];
   if (!targetPeriod) {
     throw new AppError(MESSAGE.ATTENDANCE_PERIOD_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
   }
@@ -974,9 +979,12 @@ const openDispute = async (userId, userRole, sessionId, { reason, evidenceUrls =
 
   // Buổi còn mở (chờ xác nhận / đang dạy) thì chưa cho phản ánh: phản ánh sẽ đẩy buổi sang NEEDS_REVIEW
   // và "cắt ngang" buổi đang dạy. Áp lazy-expire trước để buổi đã quá 30' vẫn phản ánh được.
+  // Ngoại lệ: gia sư không check-out được (hỏng máy ảnh, mất mạng...) tự báo để đóng buổi đang dạy,
+  // nếu không sẽ kẹt tới 12 giờ và không check-in được lớp khác.
   const now = new Date();
   sessionDoc = await applyLazySessionTransition(sessionDoc, now);
-  if (attendanceRepository.OPEN_SESSION_STATUSES.includes(sessionDoc.status)) {
+  const cannotCheckOut = isTutor && sessionDoc.status === ATTENDANCE_SESSION_STATUS.IN_PROGRESS;
+  if (attendanceRepository.OPEN_SESSION_STATUSES.includes(sessionDoc.status) && !cannotCheckOut) {
     throw new AppError(MESSAGE.ATTENDANCE_DISPUTE_SESSION_OPEN, HTTP_STATUS.CONFLICT);
   }
 
@@ -990,11 +998,17 @@ const openDispute = async (userId, userRole, sessionId, { reason, evidenceUrls =
   const transitionId = randomUUID();
   let updated;
   await withTransaction(async (session) => {
-    updated = await attendanceRepository.updateSessionById(
+    updated = await attendanceRepository.transitionSessionStatus(
       sessionId,
+      sessionDoc.status,
       {
         $set: {
           status: nextStatus,
+          ...(cannotCheckOut && {
+            failureReason: `Gia sư báo không check-out được sau ${Math.floor(
+              (now - new Date(sessionDoc.confirmedCheckInAt)) / 60000
+            )} phút từ lúc bắt đầu`,
+          }),
           "dispute.isDisputed": true,
           "dispute.requestedBy": userId,
           "dispute.requestedByRole": isTutor ? "tutor" : "user",
@@ -1006,6 +1020,7 @@ const openDispute = async (userId, userRole, sessionId, { reason, evidenceUrls =
       },
       { session }
     );
+    if (!updated) throw new AppError(MESSAGE.ATTENDANCE_INVALID_STATUS, HTTP_STATUS.CONFLICT);
     await attendanceRepository.recomputePeriodStats(sessionDoc.periodId, { session });
 
     await notifyAdmins(
@@ -1013,6 +1028,17 @@ const openDispute = async (userId, userRole, sessionId, { reason, evidenceUrls =
       `Có yêu cầu hỗ trợ / khiếu nại cho buổi #${sessionDoc.sessionNumber} lớp ${classCode}. Lý do: ${reason}`,
       { session, dedupePrefix: `attendance:${sessionId}:dispute:${transitionId}:admin` }
     );
+    if (cannotCheckOut) {
+      await outboxService.enqueueNotification(
+        {
+          dedupeKey: `attendance:${sessionId}:dispute:${transitionId}:poster`,
+          userId: sessionDoc.posterId?._id ?? sessionDoc.posterId,
+          type: NOTIFICATION_TYPES.ATTENDANCE_DISPUTE_OPENED,
+          message: `Gia sư báo không check-out được buổi #${sessionDoc.sessionNumber} lớp ${classCode}. Admin sẽ rà soát và kết luận buổi học này.`,
+        },
+        { session }
+      );
+    }
   });
 
   const dto = AttendanceMapper.toSessionDTO(updated);
@@ -1066,6 +1092,15 @@ const getAdminSessions = async (query = {}) => {
   };
 };
 
+// Buổi chưa kết thúc chỉ được duyệt hợp lệ khi đã trôi qua đủ thời lượng yêu cầu kể từ lúc vào lớp.
+const ensureLongEnoughToValidate = (sessionDoc, now) => {
+  if (!attendanceRepository.OPEN_SESSION_STATUSES.includes(sessionDoc.status)) return;
+  const startedAt = new Date(sessionDoc.confirmedCheckInAt || sessionDoc.checkInAt);
+  if (now - startedAt < sessionDoc.requiredMinutes * 60000) {
+    throw new AppError(MESSAGE.ATTENDANCE_SESSION_TOO_SHORT, HTTP_STATUS.CONFLICT);
+  }
+};
+
 // [MỚI] Admin duyệt điểm danh thay học viên khi học viên quên xác nhận
 const adminConfirmOnBehalf = async (
   adminUserId,
@@ -1091,6 +1126,7 @@ const adminConfirmOnBehalf = async (
   }
 
   const now = new Date();
+  if (!isConfirmCheckIn) ensureLongEnoughToValidate(sessionDoc, now);
   const classCode = sessionDoc.classId?.classCode || "";
   const tutorUserId = sessionDoc.tutorUserId?._id ?? sessionDoc.tutorUserId;
   const posterId = sessionDoc.posterId?._id ?? sessionDoc.posterId;
@@ -1211,6 +1247,7 @@ const adminResolveSession = async (
   }
 
   const now = new Date();
+  if (decision === "VALID") ensureLongEnoughToValidate(sessionDoc, now);
   const classCode = sessionDoc.classId?.classCode || "";
   const tutorUserId = sessionDoc.tutorUserId?._id ?? sessionDoc.tutorUserId;
   const posterId = sessionDoc.posterId?._id ?? sessionDoc.posterId;

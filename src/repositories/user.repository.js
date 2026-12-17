@@ -132,7 +132,7 @@ const updateByAdmin = async (userId, updateData) => {
 };
 
 // Xoá mềm tài khoản người dùng (từ admin)
-const softDeleteByAdmin = async (userId, adminUserId) => {
+const softDeleteByAdmin = async (userId, adminUserId, { session } = {}) => {
   return await User.findOneAndUpdate(
     { _id: userId, deletedAt: null },
     {
@@ -141,7 +141,7 @@ const softDeleteByAdmin = async (userId, adminUserId) => {
       deletedAt: new Date(),
       deletedBy: adminUserId,
     },
-    { new: true },
+    { new: true, session },
   );
 };
 
@@ -149,6 +149,11 @@ const softDeleteByAdmin = async (userId, adminUserId) => {
 const findAllByRole = async (role) => {
   return await User.find({ role, deletedAt: null, isActive: true }).lean();
 };
+
+// Id các tài khoản bị khóa hoặc đã xóa → ẩn hồ sơ gia sư/bài đăng của họ khỏi trang công khai.
+// shortcut: nạp toàn bộ id mỗi lần truy vấn; khi có hàng nghìn tài khoản bị khóa thì chuyển sang $lookup.
+const findHiddenIds = async () =>
+  User.distinct("_id", { $or: [{ deletedAt: { $ne: null } }, { isActive: false }] });
 
 // Tìm id người dùng theo tên/email để các service khác không phải truy cập model trực tiếp.
 const findIdsByKeywordExcludingRole = async (keyword, excludedRole) => {
@@ -211,6 +216,7 @@ module.exports = {
   updateByAdmin,
   softDeleteByAdmin,
   findAllByRole,
+  findHiddenIds,
   findIdsByKeywordExcludingRole,
   findDeleted,
   restore,

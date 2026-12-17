@@ -2,6 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const LearnerAffinity = require("../src/models/learnerAffinity.model");
 const Tutor = require("../src/models/tutor.model");
+const User = require("../src/models/user.model");
+const classApplicationRepository = require("../src/repositories/class.application.repository");
 const learnerAffinityRepository = require("../src/repositories/learnerAffinity.repository");
 const tutorRepository = require("../src/repositories/tutor.repository");
 const learnerAffinityService = require("../src/services/learnerAffinity.service");
@@ -108,7 +110,8 @@ test("getRankingContexts: chỉ học viên; lỗi đọc thì về thứ tự c
   }
 });
 
-test("searchTutors: có ngữ cảnh thì xếp _affinity trước khi phân trang, không có thì giữ thứ tự cũ", async () => {
+test("searchTutors: có ngữ cảnh thì xếp _affinity trước khi phân trang, không có thì giữ thứ tự cũ", async (t) => {
+  t.mock.method(User, "distinct", async () => []);
   let pipeline;
   const restore = stub(Tutor, {
     aggregate: async (p) => {
@@ -136,7 +139,8 @@ test("searchTutors: có ngữ cảnh thì xếp _affinity trước khi phân tra
   }
 });
 
-test("API danh sách gia sư công khai không trả SĐT/email, vẫn giữ ngày sinh", async () => {
+test("API danh sách gia sư công khai không trả SĐT/email, vẫn giữ ngày sinh", async (t) => {
+  t.mock.method(classApplicationRepository, "countApprovedSince", async () => []);
   const dob = new Date("2000-01-01");
   const tutorDoc = {
     _id: "t1",

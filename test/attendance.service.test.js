@@ -297,7 +297,7 @@ test("AT17: gửi phản ánh trên buổi VALID không tự hủy trạng thái
   const originals = {
     startSession: mongoose.startSession,
     findSessionById: attendanceRepository.findSessionById,
-    updateSessionById: attendanceRepository.updateSessionById,
+    transitionSessionStatus: attendanceRepository.transitionSessionStatus,
     recomputePeriodStats: attendanceRepository.recomputePeriodStats,
     findAllByRole: userRepository.findAllByRole,
     enqueueNotification: outboxService.enqueueNotification,
@@ -315,7 +315,7 @@ test("AT17: gửi phản ánh trên buổi VALID không tự hủy trạng thái
     status: ATTENDANCE_SESSION_STATUS.VALID,
     dispute: { status: ATTENDANCE_DISPUTE_STATUS.NONE },
   });
-  attendanceRepository.updateSessionById = async (id, update) => {
+  attendanceRepository.transitionSessionStatus = async (id, _from, update) => {
     capturedSet = update.$set;
     return {
       _id: id,
@@ -343,7 +343,7 @@ test("AT17: gửi phản ánh trên buổi VALID không tự hủy trạng thái
   } finally {
     mongoose.startSession = originals.startSession;
     attendanceRepository.findSessionById = originals.findSessionById;
-    attendanceRepository.updateSessionById = originals.updateSessionById;
+    attendanceRepository.transitionSessionStatus = originals.transitionSessionStatus;
     attendanceRepository.recomputePeriodStats = originals.recomputePeriodStats;
     userRepository.findAllByRole = originals.findAllByRole;
     outboxService.enqueueNotification = originals.enqueueNotification;
@@ -499,4 +499,57 @@ test("Admin 'xác nhận check-in thay' trên buổi IN_PROGRESS bị chặn, kh
     attendanceRepository.findSessionById = originals.findSessionById;
     attendanceRepository.updateSessionById = originals.updateSessionById;
   }
+});
+
+const runningSession = (minutesAgo) => ({
+  _id: "sess-run",
+  periodId: "period-1",
+  classId: { _id: "cls-1", classCode: "LOP001" },
+  tutorUserId: "tutor-u1",
+  posterId: "poster-1",
+  sessionNumber: 2,
+  requiredMinutes: 90,
+  checkInPhoto: { url: "https://img/1.jpg" },
+  status: ATTENDANCE_SESSION_STATUS.IN_PROGRESS,
+  confirmedCheckInAt: new Date(Date.now() - minutesAgo * 60_000),
+  dispute: { status: ATTENDANCE_DISPUTE_STATUS.NONE },
+});
+
+test("Gia sư không check-out được: tự báo để đóng buổi đang dạy, chuyển admin rà soát", async (t) => {
+  t.mock.method(mongoose, "startSession", mockStartSession);
+  t.mock.method(attendanceRepository, "findSessionById", async () => runningSession(95));
+  const transition = t.mock.method(
+    attendanceRepository,
+    "transitionSessionStatus",
+    async (id, _from, update) => ({ ...runningSession(95), _id: id, status: update.$set.status })
+  );
+  t.mock.method(attendanceRepository, "recomputePeriodStats", async () => ({}));
+  t.mock.method(userRepository, "findAllByRole", async () => [{ _id: "admin-1" }]);
+  const notify = t.mock.method(outboxService, "enqueueNotification", async () => ({}));
+
+  const { session } = await attendanceService.openDispute("tutor-u1", "tutor", "sess-run", {
+    reason: "Máy ảnh bị hỏng",
+  });
+  assert.equal(session.status, ATTENDANCE_SESSION_STATUS.NEEDS_REVIEW);
+  assert.match(transition.mock.calls[0].arguments[2].$set.failureReason, /95 phút/);
+  const recipients = notify.mock.calls.map((call) => call.arguments[0].userId);
+  assert.deepEqual(recipients, ["admin-1", "poster-1"]);
+});
+
+test("Admin không duyệt hợp lệ được buổi đang dạy khi chưa đủ thời lượng", async (t) => {
+  t.mock.method(attendanceRepository, "findSessionById", async () => runningSession(10));
+  const tooShort = (err) => err.message === MESSAGE.ATTENDANCE_SESSION_TOO_SHORT && err.statusCode === 409;
+  await assert.rejects(
+    () => attendanceService.adminConfirmOnBehalf("admin-1", "sess-run", { reason: "Học viên quên" }),
+    tooShort
+  );
+  await assert.rejects(
+    () =>
+      attendanceService.adminResolveSession("admin-1", "sess-run", {
+        decision: "VALID",
+        reason: "Học viên quên",
+        verifiedDurationMinutes: 90,
+      }),
+    tooShort
+  );
 });

@@ -243,7 +243,7 @@ Gia sư trả phí nhận lớp sau khi đơn được duyệt.
 | POST | `/class-fee` | tutor | Khởi tạo giao dịch → trả URL cổng để redirect |
 | GET | `/mine` | tutor | Lịch sử hóa đơn phí nhận lớp của mình |
 | GET | `/:provider/return` | public | Cổng redirect người dùng về; xác thực bằng chữ ký rồi bounce sang FE |
-| POST | `/:provider/ipn` | public | Callback server-to-server của cổng (ACK) |
+| POST | `/:provider/ipn` | public | Cổng tự báo kết quả, ghi nhận cả khi người dùng đã đóng tab (VNPay gọi `GET`) |
 
 Hai endpoint cuối **không có JWT** vì do cổng gọi, không phải trình duyệt người dùng —
 tin cậy dựa trên chữ ký của cổng, không dựa vào phiên đăng nhập.

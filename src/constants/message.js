@@ -71,6 +71,7 @@ const MESSAGE = {
   ADMIN_UPDATE_USER_STATUS_SUCCESS: "Cập nhật trạng thái người dùng thành công",
   ADMIN_DELETE_USER_SUCCESS: "Xóa người dùng thành công",
   ADMIN_SELF_DEACTIVATE: "Không thể vô hiệu hóa chính tài khoản đang đăng nhập",
+  ADMIN_DELETE_USER_HAS_CLASSES: "Người dùng còn lớp chưa kết thúc. Hãy duyệt hủy hoặc xóa lớp trước, hoặc chỉ khóa tài khoản. Mã lớp",
   ADMIN_SELF_DELETE: "Không thể xóa chính tài khoản đang đăng nhập",
   ADMIN_SELF_ROLE_CHANGE: "Không thể thay đổi vai trò của chính tài khoản đang đăng nhập",
 
@@ -358,6 +359,7 @@ const MESSAGE = {
   ATTENDANCE_ADMIN_INSUFFICIENT_DURATION: "Thời lượng xác minh phải lớn hơn hoặc bằng số phút yêu cầu của lớp",
   ATTENDANCE_DISPUTE_ALREADY_OPEN: "Buổi học này đang có một yêu cầu hỗ trợ chờ xử lý",
   ATTENDANCE_PHOTO_UPLOAD_FAILED: "Tải ảnh điểm danh thất bại, vui lòng thử lại",
+  ATTENDANCE_SESSION_TOO_SHORT: "Buổi học chưa diễn ra đủ thời lượng yêu cầu nên chưa thể duyệt hợp lệ",
   ATTENDANCE_DISPUTE_SESSION_OPEN: "Buổi học đang diễn ra hoặc chờ xác nhận, chưa thể gửi phản ánh. Hãy chờ buổi kết thúc hoặc từ chối xác nhận.",
 };
 

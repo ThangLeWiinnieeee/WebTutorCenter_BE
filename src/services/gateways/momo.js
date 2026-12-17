@@ -72,6 +72,7 @@ const parseReturn = async (query) => {
   const expected = hmac256(raw, secretKey);
   const valid = Boolean(query.signature) && expected === query.signature;
   return {
+    verified: valid,
     txnRef: query.orderId,
     amount: Number(query.amount || 0),
     success: valid && String(query.resultCode) === "0",
