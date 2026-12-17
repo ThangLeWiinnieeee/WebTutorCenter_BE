@@ -38,7 +38,7 @@ const getApplicationCancellations = async (query = {}) => {
   };
 };
 
-// Duyệt yêu cầu huỷ đơn nhận lớp (mở lại lớp, trừ thống kê, thông báo gia sư)
+// Duyệt yêu cầu huỷ đơn nhận lớp (mở lại lớp, trừ thống kê, thông báo gia sư và người đăng)
 const approveCancellation = async (applicationId) => {
   const application = await classApplicationRepository.findById(applicationId);
   if (!application) throw new AppError(MESSAGE.CLASS_APPLICATION_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
@@ -69,6 +69,7 @@ const approveCancellation = async (applicationId) => {
       CLASS_STATUS.MATCHED,
       {
         status: stillUpcoming ? CLASS_STATUS.OPEN : CLASS_STATUS.EXPIRED,
+        requestedTutorId: null, // lớp mời đích danh cũng mở lại ở dạng công khai
         completedByPoster: false,
         completedByTutor: false,
         completedAt: null,
@@ -86,6 +87,12 @@ const approveCancellation = async (applicationId) => {
       userId: tutorUserId,
       type: NOTIFICATION_TYPES.CLASS_APPLICATION_CANCEL_APPROVED,
       message: `Yêu cầu hủy lớp ${classItem.classCode} (Môn: ${classItem.subject}) của bạn đã được duyệt.`,
+    }, { session });
+    await outboxService.enqueueNotification({
+      dedupeKey: `class-application:${applicationId}:cancellation-approved:poster`,
+      userId: reopened.createdBy,
+      type: NOTIFICATION_TYPES.CLASS_APPLICATION_CANCELLED,
+      message: `Gia sư đã hủy nhận lớp ${classItem.classCode} (Môn: ${classItem.subject}) của bạn. ${stillUpcoming ? "Bài đăng đã mở lại công khai để gia sư khác ứng tuyển." : "Bài đăng đã hết hạn, bạn vui lòng tạo bài đăng mới."}`,
     }, { session });
   });
 

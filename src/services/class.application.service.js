@@ -432,7 +432,7 @@ const acceptInvitation = async (userId, applicationId) => {
   return ClassApplicationMapper.toInvitationDTO(await classApplicationRepository.findById(applicationId));
 };
 
-// Gia sư từ chối lời mời (kèm lý do) → đơn INVITE_DECLINED, báo người đăng (KHÔNG qua admin).
+// Gia sư từ chối lời mời (kèm lý do) → đơn INVITE_DECLINED, bài thành công khai, báo người đăng (KHÔNG qua admin).
 const declineInvitation = async (userId, applicationId, reason) => {
   const application = await findOwnPendingInvitation(userId, applicationId);
   const classItem = application.classId;
@@ -449,11 +449,12 @@ const declineInvitation = async (userId, applicationId, reason) => {
       { session },
     );
     if (!transitioned) throw new AppError(MESSAGE.CLASS_INVITE_NOT_PENDING, HTTP_STATUS.CONFLICT);
+    const published = await classRepository.openToPublic(classItem._id, { session });
     await outboxService.enqueueNotification({
       dedupeKey: `class-application:${applicationId}:invite-declined:poster`,
       userId: posterUserId,
       type: NOTIFICATION_TYPES.CLASS_INVITE_DECLINED,
-      message: `Gia sư ${tutorName} đã từ chối dạy lớp ${classItem.classCode} (Môn: ${classItem.subject}) của bạn. Lý do: ${reason}`,
+      message: `Gia sư ${tutorName} đã từ chối dạy lớp ${classItem.classCode} (Môn: ${classItem.subject}) của bạn.${published ? " Bài đăng đã chuyển sang công khai để gia sư khác ứng tuyển." : ""} Lý do: ${reason}`,
     }, { session });
   });
 

@@ -45,6 +45,7 @@ const stub = (t, application) => {
   returns(classRepository, "findById", classItem);
   returns(classRepository, "guardOpen", classItem);
   returns(classRepository, "guardMatched", classItem);
+  returns(classRepository, "openToPublic", classItem);
   returns(applicationRepository, "findById", full);
   returns(applicationRepository, "findLockingByClassId", null);
   returns(applicationRepository, "findByClassAndTutor", null);

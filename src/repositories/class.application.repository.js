@@ -88,19 +88,10 @@ const distinctActiveClassIds = async () => {
   return await ClassApplication.distinct("classId", { status: { $in: LOCK_STATUSES } });
 };
 
-// Danh sách classId mà MỘT gia sư đã ứng tuyển (còn hiệu lực) — để ẩn khỏi feed của
-// chính gia sư đó (tránh ứng tuyển lại lớp đang chờ/đang xử lý).
+// Danh sách classId mà MỘT gia sư từng có đơn/lời mời, ở mọi trạng thái — để ẩn khỏi danh sách
+// của chính gia sư đó: mỗi gia sư chỉ có một đơn mỗi lớp nên không ứng tuyển lại được.
 const distinctClassIdsByTutor = async (tutorId) => {
-  return await ClassApplication.distinct("classId", {
-    tutorId,
-    status: {
-      $in: [
-        CLASS_APPLICATION_STATUS.PENDING,
-        CLASS_APPLICATION_STATUS.SELECTED,
-        CLASS_APPLICATION_STATUS.APPROVED,
-      ],
-    },
-  });
+  return await ClassApplication.distinct("classId", { tutorId });
 };
 
 // Danh sách classId có bất kỳ đơn đang hoạt động (gồm pending) — để khóa sửa/xóa bài.
