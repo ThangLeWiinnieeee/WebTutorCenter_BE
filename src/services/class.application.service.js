@@ -135,7 +135,7 @@ const applyForClass = async (userId, classId) => {
     .incrementSubjectAffinity(userId, classItem.subject, SUBJECT_AFFINITY.WEIGHT.APPLY)
     .catch(() => {});
 
-  return ClassApplicationMapper.toDTO(
+  return ClassApplicationMapper.toMineDTO(
     await classApplicationRepository.findById(applicationId),
   );
 };
@@ -230,7 +230,7 @@ const selectApplicant = async (userId, classId, applicationId) => {
   // Tín hiệu cá nhân hóa /tutors (lớp đã tính khi đăng thì bỏ qua), best-effort
   learnerAffinityService.recordClass(userId, classItem).catch(() => {});
 
-  return ClassApplicationMapper.toDTO(await classApplicationRepository.findById(applicationId));
+  return ClassApplicationMapper.toApplicantDTO(await classApplicationRepository.findById(applicationId));
 };
 
 // Lấy danh sách đơn ứng tuyển của gia sư kèm thống kê theo trạng thái
@@ -316,7 +316,7 @@ const cancelApplication = async (userId, applicationId, reason) => {
         { session, dedupePrefix: `class-application:${applicationId}:cancelled:admin` },
       );
     });
-    return ClassApplicationMapper.toDTO(await classApplicationRepository.findById(applicationId));
+    return ClassApplicationMapper.toMineDTO(await classApplicationRepository.findById(applicationId));
   }
 
   if (application.status === CLASS_APPLICATION_STATUS.APPROVED) {
@@ -344,7 +344,7 @@ const cancelApplication = async (userId, applicationId, reason) => {
         },
       );
     });
-    return ClassApplicationMapper.toDTO(await classApplicationRepository.findById(applicationId));
+    return ClassApplicationMapper.toMineDTO(await classApplicationRepository.findById(applicationId));
   }
 
   throw new AppError(MESSAGE.CLASS_APPLICATION_CANCEL_INVALID_STATUS, HTTP_STATUS.BAD_REQUEST);
@@ -429,7 +429,7 @@ const acceptInvitation = async (userId, applicationId) => {
     );
   });
 
-  return ClassApplicationMapper.toDTO(await classApplicationRepository.findById(applicationId));
+  return ClassApplicationMapper.toInvitationDTO(await classApplicationRepository.findById(applicationId));
 };
 
 // Gia sư từ chối lời mời (kèm lý do) → đơn INVITE_DECLINED, báo người đăng (KHÔNG qua admin).
@@ -457,7 +457,7 @@ const declineInvitation = async (userId, applicationId, reason) => {
     }, { session });
   });
 
-  return ClassApplicationMapper.toDTO(await classApplicationRepository.findById(applicationId));
+  return ClassApplicationMapper.toInvitationDTO(await classApplicationRepository.findById(applicationId));
 };
 
 module.exports = {
