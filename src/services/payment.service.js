@@ -6,9 +6,11 @@ const HTTP_STATUS = require("../constants/status");
 const MESSAGE = require("../constants/message");
 const { PAYMENT_STATUS, computeClassFee } = require("../constants/payment");
 const { CLASS_APPLICATION_STATUS } = require("../constants/classApplication");
-const { NOTIFICATION_TYPES } = require("../constants/notification");
+const { NOTIFICATION_TYPES, NOTIFICATION_AUDIENCE } = require("../constants/notification");
+const ROLES = require("../constants/role");
 const paymentRepository = require("../repositories/payment.repository");
 const classApplicationRepository = require("../repositories/class.application.repository");
+const userRepository = require("../repositories/user.repository");
 const outboxService = require("./outbox.service");
 const attendanceService = require("./attendance.service");
 const { getProvider, listProviders } = require("./gateways");
@@ -16,9 +18,8 @@ const { PaymentMapper } = require("../mappers");
 const { buildPagination } = require("../utils/pagination");
 const { withTransaction } = require("../utils/transaction");
 
-// Giao dịch pending quá TTL coi như bị bỏ dở (link cổng đã hết hạn: VNPay 15', ZaloPay 15').
-// ponytail: hết hạn "lười" ngay lúc gia sư bấm thanh toán lại thay vì chạy cron — chỉ chỗ này cần nhả pending.
-const PENDING_TTL_MS = 30 * 60 * 1000;
+// Gia sư bấm thanh toán lại → giao dịch dở trước đó được nhả với mã này. Nếu sau đó cổng vẫn báo
+// giao dịch cũ đã trả tiền thì handleReturn ghi nhận bình thường.
 const EXPIRED_CODE = "expired";
 
 // Lấy danh sách cổng thanh toán đã cấu hình để gia sư chọn.
@@ -53,12 +54,6 @@ const initiateClassFeePayment = async (userId, applicationId, { providerKey, ipA
     throw new AppError(MESSAGE.PAYMENT_INVALID_AMOUNT, HTTP_STATUS.BAD_REQUEST);
   }
 
-  await paymentRepository.expireStalePending(
-    application._id,
-    new Date(Date.now() - PENDING_TTL_MS),
-    EXPIRED_CODE,
-  );
-
   const txnRef = provider.makeTxnRef(new mongoose.Types.ObjectId().toString());
   let payment;
   try {
@@ -70,6 +65,7 @@ const initiateClassFeePayment = async (userId, applicationId, { providerKey, ipA
       if (!payable) {
         throw new AppError(MESSAGE.PAYMENT_ALREADY_PAID, HTTP_STATUS.CONFLICT);
       }
+      await paymentRepository.releasePending(application._id, EXPIRED_CODE, { session });
       return paymentRepository.create({
         applicationId: application._id,
         classId: classItem._id ?? application.classId,
@@ -107,13 +103,30 @@ const initiateClassFeePayment = async (userId, applicationId, { providerKey, ipA
   return { paymentUrl, amount, provider: provider.key };
 };
 
-// Xử lý kết quả cổng trả về: đối chiếu số tiền + chữ ký, cập nhật trạng thái, mở khóa lớp, gửi thông báo.
+// Tiền đã về nhưng lớp không nhận được (trả trùng, hoặc đơn không còn hiệu lực) → admin phải hoàn tiền.
+const notifyRefundNeeded = async (payment, classCode, { session }) => {
+  const admins = await userRepository.findAllByRole(ROLES.ADMIN);
+  for (const admin of admins) {
+    await outboxService.enqueueNotification({
+      dedupeKey: `payment:${payment._id}:refund:${admin._id}`,
+      userId: admin._id,
+      type: NOTIFICATION_TYPES.CLASS_FEE_PAYMENT_FAILED,
+      message: `Cần hoàn tiền giao dịch ${payment.txnRef} (${payment.amount.toLocaleString("vi-VN")}đ) của lớp ${classCode}: lớp đã được đóng phí trước đó hoặc đơn không còn hiệu lực.`,
+      audience: NOTIFICATION_AUDIENCE.ADMIN,
+    }, { session });
+  }
+};
+
+// Xử lý kết quả cổng báo về (redirect của người dùng hoặc IPN, có thể tới nhiều lần, thứ tự bất kỳ).
+// - Chưa xác thực được (chữ ký sai, cổng chưa có kết quả cuối) → "pending", không đụng DB.
+// - Đã trả tiền thật luôn thắng: giao dịch từng bị nhả/đánh thất bại vẫn chuyển thành công.
 const handleReturn = async (providerKey, query) => {
   const provider = getProvider(providerKey);
   if (!provider) return { status: "failed", classCode: null };
 
   const parsed = await provider.parseReturn(query);
   if (!parsed.txnRef) return { status: "failed", classCode: null };
+  if (!parsed.verified) return { status: "pending", classCode: null };
 
   let posterId = null;
   const result = await withTransaction(async (session) => {
@@ -121,18 +134,10 @@ const handleReturn = async (providerKey, query) => {
     if (!payment) return { status: "failed", classCode: null };
 
     const classCode = payment.classId?.classCode || "";
-    // Giao dịch bị nhả do quá hạn nhưng cổng vẫn báo về (trả tiền sát giờ) → vẫn ghi nhận kết quả thật.
-    const expiredButReturned =
-      payment.status === PAYMENT_STATUS.FAILED && payment.gatewayResponseCode === EXPIRED_CODE;
-    if (payment.status !== PAYMENT_STATUS.PENDING && !expiredButReturned) {
-      return {
-        status: payment.status === PAYMENT_STATUS.SUCCESS ? "success" : "failed",
-        classCode,
-      };
-    }
+    const paidOk = parsed.success && Number(parsed.amount) === Number(payment.amount);
+    if (payment.status === PAYMENT_STATUS.SUCCESS) return { status: "success", classCode };
+    if (payment.status === PAYMENT_STATUS.FAILED && !paidOk) return { status: "failed", classCode };
 
-    const amountMatches = Number(parsed.amount) === Number(payment.amount);
-    const paidOk = parsed.success && amountMatches;
     const nextStatus = paidOk ? PAYMENT_STATUS.SUCCESS : PAYMENT_STATUS.FAILED;
     const updatedPayment = await paymentRepository.transitionStatus(
       payment._id,
@@ -146,18 +151,19 @@ const handleReturn = async (providerKey, query) => {
       },
       { session },
     );
-    if (!updatedPayment) return { status: "failed", classCode };
+    if (!updatedPayment) return { status: "pending", classCode };
 
+    let message = `Bạn đã thanh toán phí nhận lớp cho mã lớp ${classCode} thất bại. Vui lòng liên hệ admin nếu có lỗi.`;
     if (paidOk) {
-      const application = await classApplicationRepository.markFeePaid(
-        payment.applicationId,
-        { session },
-      );
-      if (!application) {
-        throw new AppError(MESSAGE.PAYMENT_APPLICATION_NOT_APPROVED, HTTP_STATUS.CONFLICT);
+      const application = await classApplicationRepository.markFeePaid(payment.applicationId, { session });
+      if (application) {
+        const period = await attendanceService.ensurePeriodForApprovedApplication(application._id, { session });
+        posterId = period.posterId;
+        message = `Bạn đã chuyển tiền phí nhận lớp cho mã lớp ${classCode} thành công. Xem chi tiết trong "Hóa đơn thanh toán".`;
+      } else {
+        await notifyRefundNeeded(payment, classCode, { session });
+        message = `Đã nhận tiền cho mã lớp ${classCode}, nhưng lớp đã được đóng phí trước đó hoặc đơn không còn hiệu lực. Admin sẽ liên hệ hoàn tiền cho bạn.`;
       }
-      const period = await attendanceService.ensurePeriodForApprovedApplication(application._id, { session });
-      posterId = period.posterId;
     }
 
     await outboxService.enqueueNotification({
@@ -166,9 +172,7 @@ const handleReturn = async (providerKey, query) => {
       type: paidOk
         ? NOTIFICATION_TYPES.CLASS_FEE_PAID
         : NOTIFICATION_TYPES.CLASS_FEE_PAYMENT_FAILED,
-      message: paidOk
-        ? `Bạn đã chuyển tiền phí nhận lớp cho mã lớp ${classCode} thành công. Xem chi tiết trong "Hóa đơn thanh toán".`
-        : `Bạn đã thanh toán phí nhận lớp cho mã lớp ${classCode} thất bại. Vui lòng liên hệ admin nếu có lỗi.`,
+      message,
     }, { session });
 
     return { status: paidOk ? "success" : "failed", classCode };

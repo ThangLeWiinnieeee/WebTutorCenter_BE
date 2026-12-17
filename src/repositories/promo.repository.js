@@ -85,6 +85,14 @@ const incrementUsed = (id, { session, expectedUpdatedAt } = {}) =>
     { new: true, session },
   );
 
+// Trả lại một lượt dùng (bài đăng dùng mã bị xóa khi chưa học buổi nào)
+const refundUsed = (code, { session } = {}) =>
+  Promo.updateOne(
+    { code: normalizeCode(code), usedCount: { $gt: 0 } },
+    { $inc: { usedCount: -1 } },
+    { session },
+  );
+
 // Voucher cá nhân của một user (kho mã), mới nhất trước
 const findByOwner = async (ownerUserId, { page = 1, limit = 10 }) => {
   const skip = (Math.max(1, page) - 1) * limit;
@@ -109,4 +117,5 @@ module.exports = {
   deleteById,
   deleteByOwnerUserId,
   incrementUsed,
+  refundUsed,
 };

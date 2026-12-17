@@ -16,6 +16,7 @@ const MESSAGE = require("../constants/message");
 const subjectService = require("./subject.service");
 const classPricingRepository = require("../repositories/class.pricing.repository");
 const promoService = require("./promo.service");
+const tutorService = require("./tutor.service");
 const promoRepository = require("../repositories/promo.repository");
 const outboxService = require("./outbox.service");
 const learnerAffinityService = require("./learnerAffinity.service");
@@ -297,7 +298,9 @@ const createInvitedClass = async (payload, userId) => {
   }
 
   const tutor = await tutorRepository.findById(requestedTutorId);
-  if (!tutor) throw new AppError(MESSAGE.CLASS_INVITE_TUTOR_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
+  if (!tutor || !tutorService.isAccountVisible(tutor)) {
+    throw new AppError(MESSAGE.CLASS_INVITE_TUTOR_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
+  }
   if (tutor.status !== TUTOR_STATUS.APPROVED) {
     throw new AppError(MESSAGE.CLASS_INVITE_TUTOR_NOT_APPROVED, HTTP_STATUS.UNPROCESSABLE_ENTITY);
   }
@@ -630,13 +633,22 @@ const deletePostedClass = async (classId, userId) => {
   if (String(ownerId) !== String(userId)) {
     throw new AppError(MESSAGE.CLASS_DELETE_FORBIDDEN, HTTP_STATUS.FORBIDDEN);
   }
-  const activeCount = await classApplicationRepository.countActiveByClassId(classId);
-  if (activeCount > 0) {
-    throw new AppError(MESSAGE.CLASS_DELETE_HAS_APPLICANTS, HTTP_STATUS.BAD_REQUEST);
-  }
   // Xóa hẳn khỏi DB kèm các đơn nhận lớp liên quan (không đưa vào thùng rác)
-  await classApplicationRepository.deleteByClassId(classId);
-  await classRepository.hardDelete(classId);
+  await withTransaction(async (session) => {
+    const deleted = await classRepository.hardDelete(classId, { session });
+    if (!deleted) throw new AppError(MESSAGE.CLASS_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
+    if (await classApplicationRepository.countActiveByClassId(classId, { session })) {
+      throw new AppError(MESSAGE.CLASS_DELETE_HAS_APPLICANTS, HTTP_STATUS.BAD_REQUEST);
+    }
+    await classApplicationRepository.deleteByClassId(classId, { session });
+    // Chưa học buổi nào thì mã ưu đãi coi như chưa dùng → trả lại lượt.
+    if (
+      deleted.promoCode &&
+      !(await attendanceRepository.countValidSessionsByClassId(classId, { session }))
+    ) {
+      await promoRepository.refundUsed(deleted.promoCode, { session });
+    }
+  });
   return { id: classId };
 };
 
@@ -668,6 +680,14 @@ const getClassById = async (id, user) => {
   }
 
   const dto = await maskClassItem(classItem, user);
+
+  // Gia sư đã có đơn/lời mời ở lớp này → FE hiện trạng thái thay cho nút ứng tuyển.
+  if (dto && user?.role === "tutor") {
+    const tutor = await tutorRepository.findByUserId(user.id);
+    const application =
+      tutor && (await classApplicationRepository.findByClassAndTutor(classItem._id, tutor._id));
+    dto.myApplicationStatus = application?.status ?? null;
+  }
 
   // Người đăng (chủ bài) hoặc admin xem bài đã ghép → kèm thông tin gia sư đã nhận lớp.
   // Người khác (khách, gia sư) không thấy để tránh lộ liên hệ riêng tư của gia sư.

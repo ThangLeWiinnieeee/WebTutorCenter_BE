@@ -1,4 +1,5 @@
 const tutorRepository = require("../repositories/tutor.repository");
+const classApplicationRepository = require("../repositories/class.application.repository");
 const userRepository = require("../repositories/user.repository");
 const subjectService = require("./subject.service");
 const notificationService = require("./notification.service");
@@ -126,10 +127,32 @@ const stripContact = (dtos) => {
   return dtos;
 };
 
+// 0h ngày 1 của tháng hiện tại theo giờ VN (UTC+7)
+const startOfMonthVN = (now = new Date()) => {
+  const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+  const vn = new Date(now.getTime() + VN_OFFSET_MS);
+  return new Date(Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), 1) - VN_OFFSET_MS);
+};
+
+// Điền số lớp nhận trong tháng: đếm từ đơn được duyệt nên sang tháng mới tự về 0.
+const fillMonthlyCounts = async (dtos) => {
+  const rows = await classApplicationRepository.countApprovedSince(
+    startOfMonthVN(),
+    dtos.map((dto) => dto.id),
+  );
+  const counts = new Map(rows.map((row) => [String(row._id), row.count]));
+  for (const dto of dtos) dto.classesAcceptedThisMonth = counts.get(String(dto.id)) || 0;
+};
+
+// Tài khoản của gia sư còn dùng được (không bị khóa/xóa); tutor phải được populate userId
+const isAccountVisible = (tutor) =>
+  Boolean(tutor.userId) && tutor.userId.isActive !== false && !tutor.userId.deletedAt;
+
 // Danh sách DTO công khai: kèm cờ uy tín, không có thông tin liên hệ
 const toPublicDTOList = async (tutors) => {
   const dtoList = await TutorMapper.toDTOList(tutors);
   markTrusted(dtoList, await getTrustedTutorIdSet());
+  await fillMonthlyCounts(dtoList);
   return stripContact(dtoList);
 };
 
@@ -144,6 +167,7 @@ const getTutorProfile = async (userId) => {
 
   // Chủ hồ sơ được xem lại ảnh giấy tờ của chính mình
   const dto = await TutorMapper.toDTO(tutor, user, null, { includeDocuments: true });
+  await fillMonthlyCounts([dto]);
   return markTrusted(dto, await getTrustedTutorIdSet());
 };
 
@@ -165,10 +189,13 @@ const getTopTutors = async (limit = 10) => {
   return toPublicDTOList(tutors);
 };
 
-// Lấy top 10 gia sư tháng hiện tại (sắp xếp theo classesAcceptedThisMonth)
+// Lấy top gia sư nhận nhiều lớp nhất tháng này (chưa ai nhận lớp → danh sách rỗng)
 const getTopTutorsThisMonth = async (limit = 10) => {
-  const tutors = await tutorRepository.findTopTutorsThisMonth(limit);
-  return toPublicDTOList(tutors);
+  const rows = await classApplicationRepository.countApprovedSince(startOfMonthVN());
+  const tutors = await tutorRepository.findPublicByIds(rows.map((row) => row._id));
+  const byId = new Map(tutors.map((tutor) => [String(tutor._id), tutor]));
+  const ranked = rows.map((row) => byId.get(String(row._id))).filter(Boolean);
+  return toPublicDTOList(ranked.slice(0, limit));
 };
 
 // Lấy gia sư mới được approved (trong N ngày gần đây)
@@ -199,16 +226,19 @@ const getTutorById = async (tutorId) => {
   if (!tutor) {
     throw new AppError(MESSAGE.TUTOR_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
   }
-  if (tutor.status !== TUTOR_STATUS.APPROVED) {
+  if (tutor.status !== TUTOR_STATUS.APPROVED || !isAccountVisible(tutor)) {
     throw new AppError(MESSAGE.TUTOR_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
   }
   const dto = await TutorMapper.toDTO(tutor, null);
   markTrusted(dto, await getTrustedTutorIdSet());
+  await fillMonthlyCounts([dto]);
   return stripContact(dto);
 };
 
 module.exports = {
   hasCompleteDocuments,
+  isAccountVisible,
+  startOfMonthVN,
   registerTutor,
   getTutorProfile,
   getActiveTutors,

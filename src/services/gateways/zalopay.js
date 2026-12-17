@@ -85,6 +85,7 @@ const parseReturn = async (query) => {
   }
   const rc = res.data?.return_code; // 1 = thành công, 2 = thất bại, 3 = đang xử lý
   return {
+    verified: rc === 1 || rc === 2,
     txnRef: appTransId,
     amount: Number(res.data?.amount || 0),
     success: rc === 1,

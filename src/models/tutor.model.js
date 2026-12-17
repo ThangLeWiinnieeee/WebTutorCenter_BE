@@ -193,11 +193,6 @@ const tutorSchema = new mongoose.Schema(
       default: 0,
       min: [0, "Số lớp không thể âm"],
     },
-    classesAcceptedThisMonth: {
-      type: Number,
-      default: 0,
-      min: [0, "Số lớp không thể âm"],
-    },
     // Thống kê đánh giá (cập nhật lại mỗi khi có đánh giá mới / bị xóa mềm / khôi phục).
     // averageRating = ratingSum / reviewCount (0 nếu chưa có đánh giá nào).
     ratingSum: {

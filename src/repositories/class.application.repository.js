@@ -3,6 +3,7 @@ const {
   CLASS_APPLICATION_STATUS,
   CLASS_APPLICATION_ORIGIN,
 } = require("../constants/classApplication");
+const { CLASS_STATUS } = require("../constants/class");
 
 // Đầy đủ các field bài đăng mà mapper/khu vực admin cần để hiển thị chi tiết.
 const POPULATE_CLASS =
@@ -315,9 +316,10 @@ const transitionStatus = async (id, expectedStatus, updateData, { session } = {}
 };
 
 // CAS ghi nhận phí đúng một lần. Trạng thái đơn có thể đổi trong lúc người dùng ở cổng thanh toán.
+// Trả null nếu đơn đã đóng phí hoặc không còn hiệu lực (đang xin hủy/đã hủy).
 const markFeePaid = async (id, { session } = {}) => {
   return ClassApplication.findOneAndUpdate(
-    { _id: id, feePaid: { $ne: true } },
+    { _id: id, status: CLASS_APPLICATION_STATUS.APPROVED, feePaid: { $ne: true } },
     { $set: { feePaid: true } },
     { new: true, session },
   );
@@ -343,8 +345,11 @@ const countSelected = async () => {
 
 // Đếm số đơn "đang hoạt động" của một bài đăng (pending/selected/approved/cancel_requested).
 // Dùng để chặn chủ bài đăng sửa/xóa khi đã có gia sư ứng tuyển hoặc nhận lớp.
-const countActiveByClassId = async (classId) => {
-  return await ClassApplication.countDocuments({ classId, status: { $in: ACTIVE_STATUSES } });
+const countActiveByClassId = async (classId, { session } = {}) => {
+  return await ClassApplication.countDocuments({
+    classId,
+    status: { $in: ACTIVE_STATUSES },
+  }).session(session || null);
 };
 
 // Đếm số đơn nhận lớp của một bài đăng (theo trạng thái nếu có)
@@ -389,8 +394,56 @@ const countActiveApplicantsByClassIds = async (classIds = []) => {
 };
 
 // Xóa toàn bộ đơn nhận lớp thuộc một bài đăng (dùng khi admin xóa bài đăng)
-const deleteByClassId = async (classId) => {
-  return await ClassApplication.deleteMany({ classId });
+const deleteByClassId = async (classId, { session } = {}) => {
+  return await ClassApplication.deleteMany({ classId }, { session });
+};
+
+// Số lớp được duyệt từ `since` của từng gia sư, nhiều nhất trước: [{ _id: tutorId, count }].
+// Lớp đã hủy không tính. Bỏ trống tutorIds = mọi gia sư.
+const countApprovedSince = async (since, tutorIds) => {
+  return await ClassApplication.aggregate([
+    {
+      $match: {
+        approvedAt: { $gte: since },
+        status: {
+          $in: [CLASS_APPLICATION_STATUS.APPROVED, CLASS_APPLICATION_STATUS.CANCEL_REQUESTED],
+        },
+        ...(tutorIds ? { tutorId: { $in: tutorIds } } : {}),
+      },
+    },
+    { $group: { _id: "$tutorId", count: { $sum: 1 } } },
+    { $sort: { count: -1, _id: 1 } },
+  ]);
+};
+
+// Mã các lớp chưa kết thúc (đã chọn gia sư / đang dạy / đang xin hủy) mà một người tham gia,
+// với vai trò gia sư (tutorId) hoặc người đăng (classIds).
+const findOngoingClassCodes = async ({ tutorId, classIds }) => {
+  const docs = await ClassApplication.find({
+    status: { $in: LOCK_STATUSES },
+    $or: [{ classId: { $in: classIds } }, ...(tutorId ? [{ tutorId }] : [])],
+  }).populate({
+    path: "classId",
+    select: "classCode",
+    match: { deletedAt: null, status: { $in: [CLASS_STATUS.OPEN, CLASS_STATUS.MATCHED] } },
+  });
+  return docs.filter((doc) => doc.classId).map((doc) => doc.classId.classCode);
+};
+
+// Lời mời còn chờ một gia sư trả lời, kèm thông tin lớp
+const findPendingInvitesByTutor = async (tutorId, { session } = {}) => {
+  return await ClassApplication.find({ tutorId, status: CLASS_APPLICATION_STATUS.INVITED })
+    .session(session || null)
+    .populate("classId", POPULATE_CLASS);
+};
+
+// Rút mọi đơn đang chờ chọn của một gia sư
+const cancelPendingByTutor = async (tutorId, cancellationReason, { session } = {}) => {
+  return await ClassApplication.updateMany(
+    { tutorId, status: CLASS_APPLICATION_STATUS.PENDING },
+    { $set: { status: CLASS_APPLICATION_STATUS.CANCELLED, cancellationReason } },
+    { session },
+  );
 };
 
 // Xóa đơn nhận lớp thuộc nhiều bài đăng (xóa vĩnh viễn tài khoản người đăng)
@@ -428,6 +481,10 @@ module.exports = {
   update,
   transitionStatus,
   markFeePaid,
+  countApprovedSince,
+  findOngoingClassCodes,
+  findPendingInvitesByTutor,
+  cancelPendingByTutor,
   guardFeePayment,
   countSelected,
   countAll,

@@ -156,6 +156,7 @@ async function run() {
     del(ProfileChangeRequest, ids(orphanPcrs)),
   ]);
   console.log(`Đã xóa ${total} bản ghi mồ côi khỏi DB.`);
+  if (orphanReviews.length) console.log("Có xóa đánh giá → chạy tiếp scripts/recomputeTutorStats.js --apply để tính lại điểm gia sư.");
 
   if (WITH_IMAGES) {
     const urls = imageUrls.filter(Boolean);

@@ -13,6 +13,7 @@ const otpRepository = require("../repositories/otp.repository");
 const learnerAffinityRepository = require("../repositories/learnerAffinity.repository");
 const pendingRegistrationRepository = require("../repositories/pendingRegistration.repository");
 const reviewService = require("./review.service");
+const { ensureNoOngoingClasses } = require("./userAdmin.service");
 const { withTransaction } = require("../utils/transaction");
 const AppError = require("../utils/AppError");
 const HTTP_STATUS = require("../constants/status");
@@ -31,6 +32,8 @@ const purgeUserData = async (user) => {
   // 1) Thu thập dữ liệu phụ thuộc trước khi xóa.
   const classIds = await classRepository.findAllIdsByCreatedBy(userId);
   const conversation = await conversationRepository.findByTutorUserId(userId);
+
+  const reviewedTutorIds = await reviewRepository.findTutorIdsByReviewerId(userId);
 
   // 2) Gom URL ảnh cần xóa trên Cloudinary:
   //    - avatar + (nếu là gia sư) CCCD trước/sau, thẻ SV trước/sau, bằng cấp
@@ -80,6 +83,11 @@ const purgeUserData = async (user) => {
     otpRepository.deleteByEmail(user.email),
     pendingRegistrationRepository.deleteByEmail(user.email),
   ]);
+
+  // 4) Đánh giá của user đã mất → tính lại điểm cho các gia sư từng được họ đánh giá.
+  for (const reviewedTutorId of reviewedTutorIds) {
+    await reviewService.recomputeTutorRating(reviewedTutorId);
+  }
 };
 
 // Đăng ký xử lý cho từng loại dữ liệu có thể nằm trong thùng rác
@@ -93,6 +101,7 @@ const TRASH_ENTITIES = {
     restore: (id) => userRepository.restore(id),
     // Xóa vĩnh viễn người dùng kèm TẤT CẢ dữ liệu liên quan trong DB + ảnh trên Cloudinary.
     purge: async (id) => {
+      await ensureNoOngoingClasses(id);
       const purged = await userRepository.hardDelete(id);
       if (purged) await purgeUserData(purged);
       return purged;

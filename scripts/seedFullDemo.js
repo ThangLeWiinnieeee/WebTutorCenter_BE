@@ -420,7 +420,6 @@ const seedTutors = async (usersByIdx, areas) => {
         : null,
       availability: buildAvailability(),
       totalClassesAccepted: status === TUTOR_STATUS.APPROVED ? randInt(0, 25) : 0,
-      classesAcceptedThisMonth: status === TUTOR_STATUS.APPROVED ? randInt(0, 5) : 0,
     };
 
     const tutor = await Tutor.findOneAndUpdate(

@@ -120,6 +120,10 @@ const deleteById = async (id) =>
 // Xóa toàn bộ đánh giá VỀ một gia sư (xóa vĩnh viễn tài khoản gia sư)
 const deleteByTutorId = async (tutorId) => Review.deleteMany({ tutorId });
 
+// Các gia sư đang có đánh giá còn hiệu lực do một người viết
+const findTutorIdsByReviewerId = async (reviewerId) =>
+  Review.distinct("tutorId", { reviewerId, deletedAt: null });
+
 // Xóa toàn bộ đánh giá DO một người dùng viết (xóa vĩnh viễn tài khoản người đăng)
 const deleteByReviewerId = async (reviewerId) => Review.deleteMany({ reviewerId });
 
@@ -138,4 +142,5 @@ module.exports = {
   deleteById,
   deleteByTutorId,
   deleteByReviewerId,
+  findTutorIdsByReviewerId,
 };

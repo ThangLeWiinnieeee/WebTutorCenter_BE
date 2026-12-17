@@ -45,7 +45,7 @@ class TutorMapper {
       publicCertificateImages: tutor.publicCertificateImages || [],
       availability: tutor.availability,
       totalClassesAccepted: tutor.totalClassesAccepted ?? 0,
-      classesAcceptedThisMonth: tutor.classesAcceptedThisMonth ?? 0,
+      classesAcceptedThisMonth: 0, // tutor.service điền số thật (đếm đơn được duyệt trong tháng)
       averageRating: tutor.averageRating ?? 0,
       reviewCount: tutor.reviewCount ?? 0,
       // Huy hiệu "Gia sư uy tín" — service set true cho top theo điểm Bayesian.

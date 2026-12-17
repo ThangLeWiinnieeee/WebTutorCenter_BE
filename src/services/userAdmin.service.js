@@ -1,10 +1,15 @@
 const userRepository = require("../repositories/user.repository");
+const tutorRepository = require("../repositories/tutor.repository");
+const classRepository = require("../repositories/class.repository");
+const classApplicationRepository = require("../repositories/class.application.repository");
+const classApplicationService = require("./class.application.service");
 const AppError = require("../utils/AppError");
 const MESSAGE = require("../constants/message");
 const HTTP_STATUS = require("../constants/status");
 const { UserMapper } = require("../mappers");
 const { buildPagination } = require("../utils/pagination");
 const { diacriticInsensitiveRegex } = require("../utils/search");
+const { withTransaction } = require("../utils/transaction");
 
 // Dựng bộ lọc tìm kiếm người dùng cho admin (tên/email/điện thoại + vai trò/trạng thái)
 const buildUserFilters = ({ keyword, role, isActive, isVerified }) => {
@@ -64,13 +69,39 @@ const updateAdminUserStatus = async (adminUserId, targetUserId, isActive) => {
   return UserMapper.toDTO(user);
 };
 
-// Xoá mềm tài khoản người dùng (chặn admin tự xoá mình)
+// Xóa người đang có lớp dở dang sẽ bỏ rơi phía còn lại (gia sư/người học) → bắt xử lý lớp trước.
+const ensureNoOngoingClasses = async (userId) => {
+  const [tutor, classIds] = await Promise.all([
+    tutorRepository.findByUserId(userId),
+    classRepository.findAllIdsByCreatedBy(userId),
+  ]);
+  const codes = await classApplicationRepository.findOngoingClassCodes({
+    tutorId: tutor?._id,
+    classIds,
+  });
+  if (codes.length) {
+    throw new AppError(
+      `${MESSAGE.ADMIN_DELETE_USER_HAS_CLASSES}: ${codes.join(", ")}`,
+      HTTP_STATUS.CONFLICT,
+    );
+  }
+  return tutor;
+};
+
+// Xoá mềm tài khoản người dùng (chặn admin tự xoá mình); rút luôn đơn và lời mời đang chờ của gia sư
 const softDeleteAdminUser = async (adminUserId, targetUserId) => {
   if (String(adminUserId) === String(targetUserId)) {
     throw new AppError(MESSAGE.ADMIN_SELF_DELETE, HTTP_STATUS.BAD_REQUEST);
   }
-  const user = await userRepository.softDeleteByAdmin(targetUserId, adminUserId);
-  if (!user) throw new AppError(MESSAGE.USER_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
+  const tutor = await ensureNoOngoingClasses(targetUserId);
+  const user = await withTransaction(async (session) => {
+    const deleted = await userRepository.softDeleteByAdmin(targetUserId, adminUserId, { session });
+    if (!deleted) throw new AppError(MESSAGE.USER_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
+    if (tutor) {
+      await classApplicationService.withdrawTutorApplications(tutor._id, deleted.fullName, { session });
+    }
+    return deleted;
+  });
   return UserMapper.toDTO(user);
 };
 
@@ -79,4 +110,5 @@ module.exports = {
   updateAdminUser,
   updateAdminUserStatus,
   softDeleteAdminUser,
+  ensureNoOngoingClasses,
 };

@@ -21,7 +21,8 @@ router.post(
 router.get("/mine", authMiddleware, roleMiddleware("tutor"), paymentController.getMyPayments);
 // Cổng redirect người dùng về (công khai, không JWT) — xác thực bằng chữ ký, rồi bounce về FE
 router.get("/:provider/return", paymentController.paymentReturn);
-// IPN/callback server-to-server của cổng (no-op ACK)
+// IPN/callback server-to-server của cổng (VNPay gọi GET, MoMo/ZaloPay gọi POST)
+router.get("/:provider/ipn", paymentController.paymentIpn);
 router.post("/:provider/ipn", paymentController.paymentIpn);
 
 module.exports = router;
