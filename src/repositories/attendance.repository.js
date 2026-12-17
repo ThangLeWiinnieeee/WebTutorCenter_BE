@@ -96,6 +96,15 @@ const countValidSessionsByClassId = async (classId, { session } = {}) =>
     session || null
   );
 
+// Như trên nhưng cho nhiều lớp cùng lúc → map { classId: count } (tránh N+1 ở "Bài đăng của tôi").
+const countValidSessionsByClassIds = async (classIds = []) => {
+  const rows = await AttendanceSession.aggregate([
+    { $match: { classId: { $in: classIds }, status: ATTENDANCE_SESSION_STATUS.VALID } },
+    { $group: { _id: "$classId", count: { $sum: 1 } } },
+  ]);
+  return Object.fromEntries(rows.map((row) => [String(row._id), row.count]));
+};
+
 const countSessionsByPeriodId = async (periodId, { session } = {}) =>
   AttendanceSession.countDocuments({ periodId }).session(session || null);
 
@@ -260,6 +269,7 @@ module.exports = {
   findSessionsByPeriodId,
   countSessionsByPeriodId,
   countValidSessionsByClassId,
+  countValidSessionsByClassIds,
   findMaxSessionNumberByPeriodId,
   findActiveSessionByTutorId,
   findOverdueOpenSessions,

@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 
+const { emitToUser } = require("../configs/socket");
 const AppError = require("../utils/AppError");
 const HTTP_STATUS = require("../constants/status");
 const MESSAGE = require("../constants/message");
@@ -114,7 +115,8 @@ const handleReturn = async (providerKey, query) => {
   const parsed = await provider.parseReturn(query);
   if (!parsed.txnRef) return { status: "failed", classCode: null };
 
-  return withTransaction(async (session) => {
+  let posterId = null;
+  const result = await withTransaction(async (session) => {
     const payment = await paymentRepository.findByTxnRef(parsed.txnRef, { session });
     if (!payment) return { status: "failed", classCode: null };
 
@@ -154,7 +156,8 @@ const handleReturn = async (providerKey, query) => {
       if (!application) {
         throw new AppError(MESSAGE.PAYMENT_APPLICATION_NOT_APPROVED, HTTP_STATUS.CONFLICT);
       }
-      await attendanceService.ensurePeriodForApprovedApplication(application._id, { session });
+      const period = await attendanceService.ensurePeriodForApprovedApplication(application._id, { session });
+      posterId = period.posterId;
     }
 
     await outboxService.enqueueNotification({
@@ -170,6 +173,10 @@ const handleReturn = async (providerKey, query) => {
 
     return { status: paidOk ? "success" : "failed", classCode };
   });
+
+  // Phát sau khi commit để "Bài đăng của tôi" của người đăng tải lại đúng dữ liệu mới.
+  emitToUser(posterId, "class:fee_paid");
+  return result;
 };
 
 // Lấy lịch sử hóa đơn thanh toán phí nhận lớp của gia sư đang đăng nhập.

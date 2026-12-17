@@ -515,7 +515,7 @@ const getMyPostedClasses = async (userId, query = {}) => {
   // Đánh dấu bài đăng đã có đơn đang hoạt động (gồm cả ứng viên đang chờ) → FE ẩn nút sửa/xóa
   // cho khớp với ràng buộc backend (countActiveByClassId).
   const classIds = classes.map((c) => c._id);
-  const [activeIds, applicantCounts, approvedApps, reviewedIds, inviteApps] = await Promise.all([
+  const [activeIds, applicantCounts, approvedApps, reviewedIds, inviteApps, validSessionCounts] = await Promise.all([
     classApplicationRepository
       .distinctClassIdsWithActiveApplications()
       .then((ids) => new Set(ids.map(String))),
@@ -526,6 +526,7 @@ const getMyPostedClasses = async (userId, query = {}) => {
     reviewRepository.findReviewedClassIds(userId, classIds).then((ids) => new Set(ids.map(String))),
     // Đơn mời gia sư trực tiếp (origin=invite) → hiển thị kết quả mời (đồng ý/từ chối + lý do)
     classApplicationRepository.findInviteByClassIds(classIds),
+    attendanceRepository.countValidSessionsByClassIds(classIds),
   ]);
   // Map { classId: thông tin gia sư đã ghép } để gắn vào từng bài đăng
   const matchedTutorByClassId = approvedApps.reduce((acc, app) => {
@@ -547,6 +548,8 @@ const getMyPostedClasses = async (userId, query = {}) => {
       item.applicantCount = applicantCounts[String(item.id)] || 0;
       // Gia sư đã được admin duyệt nhận lớp (null nếu lớp chưa ghép)
       item.matchedTutor = matchedTutorByClassId[String(item.id)] || null;
+      // Số buổi điểm danh hợp lệ → FE khoá nút xác nhận hoàn thành khi chưa đủ buổi
+      item.validSessionCount = validSessionCounts[String(item.id)] || 0;
       // Người đăng đã đánh giá gia sư của lớp này chưa (chỉ ý nghĩa khi lớp đã hoàn thành)
       item.reviewed = reviewedIds.has(String(item.id));
       // Lớp mời gia sư trực tiếp: gia sư được mời + trạng thái lời mời (đồng ý/từ chối + lý do)
@@ -716,9 +719,13 @@ const confirmClassCompletion = async (userId, classId) => {
       throw new AppError(MESSAGE.CLASS_COMPLETE_FORBIDDEN, HTTP_STATUS.FORBIDDEN);
     }
 
+    // Không còn đơn approved = gia sư đang xin hủy → đừng báo nhầm là chưa đóng phí.
+    if (!freshApprovedApp) {
+      throw new AppError(MESSAGE.CLASS_COMPLETE_ONLY_MATCHED, HTTP_STATUS.BAD_REQUEST);
+    }
     // Chỉ lớp thật sự đã dạy mới được hoàn thành (và nhận voucher): trước đây xác nhận được ngay
     // sau khi ghép → lách được phí nhận lớp + "nuôi" voucher bằng lớp ảo.
-    if (!freshApprovedApp?.feePaid) {
+    if (!freshApprovedApp.feePaid) {
       throw new AppError(MESSAGE.CLASS_COMPLETE_FEE_UNPAID, HTTP_STATUS.UNPROCESSABLE_ENTITY);
     }
     // ponytail: ngưỡng = chỉ tiêu 1 kỳ điểm danh (sessionsPerWeek × 4 tuần); đổi quy tắc ở đúng dòng này.

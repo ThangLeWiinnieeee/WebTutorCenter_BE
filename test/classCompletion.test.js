@@ -12,7 +12,7 @@ const MESSAGE = require("../src/constants/message");
 const CLASS = { _id: "cls-1", createdBy: "poster-1", status: "matched", sessionsPerWeek: 2, classCode: "LOP1", subject: "Toán" };
 const approvedApp = (feePaid) => ({ _id: "app-1", feePaid, tutorId: { userId: { _id: "tutor-u1" } } });
 
-const withStubs = async ({ feePaid, validSessions }, fn) => {
+const withStubs = async ({ feePaid, validSessions, application = approvedApp(feePaid) }, fn) => {
   const originals = {
     startSession: mongoose.startSession,
     findById: classRepository.findById,
@@ -23,7 +23,7 @@ const withStubs = async ({ feePaid, validSessions }, fn) => {
   let confirmed = false;
   mongoose.startSession = async () => ({ withTransaction: async (work) => work({}), endSession: async () => {} });
   classRepository.findById = async () => CLASS;
-  classApplicationRepository.findApprovedByClassId = async () => approvedApp(feePaid);
+  classApplicationRepository.findApprovedByClassId = async () => application;
   attendanceRepository.countValidSessionsByClassId = async () => validSessions;
   classRepository.confirmCompletionBy = async () => {
     confirmed = true;
@@ -66,5 +66,15 @@ test("đủ điều kiện (đã trả phí, đủ 8/8 buổi) thì ghi nhận x
     // điều cần chứng minh là đã qua 2 điều kiện và ghi nhận xác nhận.
     await classService.confirmClassCompletion("poster-1", "cls-1").catch(() => {});
     assert.equal(wasConfirmed(), true);
+  });
+});
+
+test("gia sư đang xin hủy (không còn đơn approved): không báo nhầm là chưa đóng phí", async () => {
+  await withStubs({ application: null, validSessions: 8 }, async (wasConfirmed) => {
+    await assert.rejects(
+      () => classService.confirmClassCompletion("poster-1", "cls-1"),
+      (err) => err.message === MESSAGE.CLASS_COMPLETE_ONLY_MATCHED && err.statusCode === 400
+    );
+    assert.equal(wasConfirmed(), false);
   });
 });
