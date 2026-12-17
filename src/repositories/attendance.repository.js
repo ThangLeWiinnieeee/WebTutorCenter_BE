@@ -41,6 +41,10 @@ const findPeriodsByClassId = async (classId, { session } = {}) =>
 const findPeriodByClassAndNumber = async (classId, periodNumber, { session } = {}) =>
   AttendancePeriod.findOne({ classId, periodNumber }).session(session || null);
 
+// Kỳ đầu tiên của một gia sư trong lớp (lớp đổi gia sư thì kỳ của người mới không bắt đầu từ số 1)
+const findFirstPeriodByApplicationId = async (applicationId) =>
+  AttendancePeriod.findOne({ applicationId }).sort({ periodNumber: 1 });
+
 const findLatestPeriodByClassId = async (classId, { session } = {}) =>
   AttendancePeriod.findOne({ classId })
     .sort({ periodNumber: -1 })
@@ -90,19 +94,25 @@ const findSessionsByPeriodId = async (periodId, { status, session } = {}) => {
   );
 };
 
-// Số buổi hợp lệ của một lớp (tính mọi kỳ) — điều kiện để xác nhận hoàn thành lớp.
-const countValidSessionsByClassId = async (classId, { session } = {}) =>
-  AttendanceSession.countDocuments({ classId, status: ATTENDANCE_SESSION_STATUS.VALID }).session(
-    session || null
-  );
+// Số buổi hợp lệ của một lớp (tính mọi kỳ), truyền tutorId để chỉ tính buổi của gia sư đó.
+const countValidSessionsByClassId = async (classId, { session, tutorId } = {}) =>
+  AttendanceSession.countDocuments({
+    classId,
+    status: ATTENDANCE_SESSION_STATUS.VALID,
+    ...(tutorId ? { tutorId } : {}),
+  }).session(session || null);
 
-// Như trên nhưng cho nhiều lớp cùng lúc → map { classId: count } (tránh N+1 ở "Bài đăng của tôi").
+// Như trên cho nhiều lớp → { classId: { tutorId: count } } (tránh N+1 ở "Bài đăng của tôi").
 const countValidSessionsByClassIds = async (classIds = []) => {
   const rows = await AttendanceSession.aggregate([
     { $match: { classId: { $in: classIds }, status: ATTENDANCE_SESSION_STATUS.VALID } },
-    { $group: { _id: "$classId", count: { $sum: 1 } } },
+    { $group: { _id: { classId: "$classId", tutorId: "$tutorId" }, count: { $sum: 1 } } },
   ]);
-  return Object.fromEntries(rows.map((row) => [String(row._id), row.count]));
+  const counts = {};
+  for (const { _id, count } of rows) {
+    counts[_id.classId] = { ...counts[_id.classId], [_id.tutorId]: count };
+  }
+  return counts;
 };
 
 const countSessionsByPeriodId = async (periodId, { session } = {}) =>
@@ -261,6 +271,7 @@ module.exports = {
   findPeriodById,
   findPeriodsByClassId,
   findPeriodByClassAndNumber,
+  findFirstPeriodByApplicationId,
   findLatestPeriodByClassId,
   updatePeriodById,
   cancelPeriodsByApplicationId,

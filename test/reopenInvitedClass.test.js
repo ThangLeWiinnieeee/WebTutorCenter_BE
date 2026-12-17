@@ -34,6 +34,8 @@ const run = async (t, { status, origin = "invite", startsIn = DAY, classOpen = t
   returns(mongoose, "startSession", { withTransaction: (work) => work({}), endSession: async () => {} });
   returns(applicationRepository, "findById", application);
   returns(applicationRepository, "transitionStatus", application);
+  returns(applicationRepository, "guardFeePayment", application);
+  returns(userRepository, "findAllByRole", []);
   returns(tutorRepository, "findByUserId", application.tutorId);
   returns(tutorRepository, "decrementClassStats", null);
   returns(userRepository, "findById", { fullName: "Gia sư A" });
@@ -54,11 +56,14 @@ const run = async (t, { status, origin = "invite", startsIn = DAY, classOpen = t
 const decline = () => applicationService.declineInvitation("tutor-u1", "app-1", "Bận lịch");
 const reject = () => classApplicationAdmin.rejectClassApplication("app-1", "Chưa phù hợp");
 const cancel = () => cancellationAdmin.approveCancellation("app-1");
+const withdraw = () => applicationService.cancelApplication("tutor-u1", "app-1", "Bận lịch");
 
 for (const [name, status, action] of [
   ["gia sư từ chối lời mời", "invited", decline],
   ["admin từ chối gia sư được mời", "selected", reject],
   ["admin duyệt hủy lớp", "cancel_requested", cancel],
+  ["gia sư rút khi chờ admin duyệt", "selected", withdraw],
+  ["gia sư bỏ lớp chưa đóng phí", "approved", withdraw],
 ]) {
   test(`${name}: bài thành công khai và người đăng được báo`, async (t) => {
     const { update, posterMessage } = await run(t, { status }, action);
@@ -72,10 +77,26 @@ test("bài đã hết hạn: vẫn từ chối được, không báo là đã c�
   assert.doesNotMatch(posterMessage, /công khai/);
 });
 
-test("admin duyệt hủy khi đã qua ngày học: báo bài hết hạn", async (t) => {
+test("gia sư rời lớp đang học: lớp mở lại với ngày bắt đầu mới, không hết hạn", async (t) => {
   const { update, posterMessage } = await run(t, { status: "cancel_requested", startsIn: -DAY }, cancel);
-  assert.equal(update.status, "expired");
-  assert.match(posterMessage, /hết hạn/);
+  assert.equal(update.status, "open");
+  assert.ok(update.startDate > new Date(Date.now() + 5 * DAY));
+  assert.match(posterMessage, /dời sang/);
+});
+
+test("gia sư rời lớp còn xa ngày học: giữ nguyên ngày bắt đầu", async (t) => {
+  const { update } = await run(t, { status: "cancel_requested", startsIn: 10 * DAY }, cancel);
+  assert.equal(update.startDate, undefined);
+});
+
+test("tiền vừa về lúc bấm hủy: không hủy ngay được nữa", async (t) => {
+  await assert.rejects(
+    run(t, { status: "approved" }, () => {
+      t.mock.method(applicationRepository, "guardFeePayment", async () => null);
+      return withdraw();
+    }),
+    (err) => err.statusCode === 409,
+  );
 });
 
 test("admin từ chối gia sư tự ứng tuyển: bảo chọn người khác trong danh sách", async (t) => {

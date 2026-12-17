@@ -8,7 +8,8 @@ const { withTransaction } = require("./transaction");
 
 const EXPIRY_INTERVAL_MS = 15 * 60 * 1000; // quét mỗi 15 phút
 const FIRST_RUN_DELAY_MS = 15 * 1000; // chạy lần đầu sau 15s để DB ổn định
-const SELECTION_REMINDER_WINDOW_MS = 2 * 24 * 60 * 60 * 1000; // nhắc khi còn <= 2 ngày tới ngày bắt đầu
+// Phải ngắn hơn khoảng cách tối thiểu khi đăng bài (2 ngày), nếu không bài vừa đăng đã bị nhắc.
+const SELECTION_REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // Định dạng ngày bắt đầu theo dd/mm/yyyy
 const formatStartDate = (date) =>
@@ -65,14 +66,16 @@ const remindUnselectedClasses = async () => {
         { session },
       );
       if (!updated) return false;
+      // Kèm ngày bắt đầu: lớp mở lại với ngày mới được nhắc thêm một lần.
+      const reminderKey = `class:${cls._id}:selection-reminder:${new Date(updated.startDate).getTime()}`;
       await outboxService.enqueueNotification({
-        dedupeKey: `class:${cls._id}:selection-reminder`,
+        dedupeKey: reminderKey,
         userId: updated.createdBy,
         type: NOTIFICATION_TYPES.CLASS_SELECTION_REMINDER,
         message: `Lớp ${updated.classCode} (Môn: ${updated.subject}) sẽ bắt đầu vào ${formatStartDate(updated.startDate)} nhưng bạn chưa chọn gia sư. Vui lòng chọn gia sư gấp để lớp có thể bắt đầu đúng hạn.`,
       }, { session });
       await outboxService.enqueueClassSelectionReminderEmail({
-        dedupeKey: `class:${cls._id}:selection-reminder:email`,
+        dedupeKey: `${reminderKey}:email`,
         userId: updated.createdBy,
         classCode: updated.classCode,
         subject: updated.subject,

@@ -14,6 +14,8 @@ const { TUTOR_STATUS } = require("../constants/tutor");
 const { TutorMapper } = require("../mappers");
 const { buildPagination } = require("../utils/pagination");
 const { withTransaction } = require("../utils/transaction");
+const { revokeAccessTokens } = require("../utils/token");
+const { emitToUser } = require("../configs/socket");
 
 // Lấy danh sách gia sư chờ duyệt (kèm ảnh giấy tờ để đối chiếu)
 const getPendingTutors = async (query = {}) => {
@@ -54,6 +56,9 @@ const approveTutor = async (tutorId) => {
       message: MESSAGE.NOTIF_TUTOR_APPROVED,
     }, { session });
   });
+  // Token cũ còn mang vai trò "user" → buộc lấy token mới, báo FE mở menu gia sư ngay.
+  revokeAccessTokens(userId);
+  emitToUser(userId, "user:role_changed");
   return await TutorMapper.toDTO(await tutorRepository.findById(tutorId), null);
 };
 

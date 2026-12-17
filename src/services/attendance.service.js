@@ -332,12 +332,9 @@ const ensurePeriodForApprovedApplication = async (
   const classItem = application.classId;
   if (!classItem) throw new AppError(MESSAGE.CLASS_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
 
-  const existing = await attendanceRepository.findPeriodByClassAndNumber(
-    classItem._id,
-    1,
-    { session }
-  );
-  if (existing) return existing;
+  // Lớp đổi gia sư: kỳ của gia sư cũ đã hủy → mở kỳ mới nối số cho gia sư hiện tại.
+  const latest = await attendanceRepository.findLatestPeriodByClassId(classItem._id, { session });
+  if (latest && String(latest.applicationId) === String(application._id)) return latest;
 
   const baseDate = customStartDate ? new Date(customStartDate) : new Date(classItem.startDate);
   const { day: anchorDay } = toVNComponents(baseDate);
@@ -359,7 +356,7 @@ const ensurePeriodForApprovedApplication = async (
       tutorId,
       tutorUserId,
       posterId,
-      periodNumber: 1,
+      periodNumber: (latest?.periodNumber ?? 0) + 1,
       anchorDay,
       startDate,
       endDate,
@@ -374,7 +371,7 @@ const ensurePeriodForApprovedApplication = async (
 
 const syncPeriodsForClass = async (classItem, approvedApp, now = new Date()) => {
   let latest = await attendanceRepository.findLatestPeriodByClassId(classItem._id);
-  if (!latest) {
+  if (!latest || (approvedApp && String(latest.applicationId) !== String(approvedApp._id))) {
     if (
       approvedApp &&
       approvedApp.status === CLASS_APPLICATION_STATUS.APPROVED &&
@@ -382,7 +379,7 @@ const syncPeriodsForClass = async (classItem, approvedApp, now = new Date()) => 
     ) {
       latest = await ensurePeriodForApprovedApplication(approvedApp._id);
     } else {
-      return [];
+      return latest ? attendanceRepository.findPeriodsByClassId(classItem._id) : [];
     }
   }
 
@@ -409,13 +406,13 @@ const syncPeriodsForClass = async (classItem, approvedApp, now = new Date()) => 
       $set: { status: ATTENDANCE_PERIOD_STATUS.COMPLETED },
     });
 
-    const period1 = await attendanceRepository.findPeriodByClassAndNumber(classItem._id, 1);
-    const baseStart = period1 ? period1.startDate : latest.startDate;
+    const first =
+      (await attendanceRepository.findFirstPeriodByApplicationId(latest.applicationId)) || latest;
     const nextPeriodNumber = latest.periodNumber + 1;
     const { startDate, endDate } = computePeriodBounds(
-      baseStart,
+      first.startDate,
       latest.anchorDay,
-      nextPeriodNumber - 1
+      nextPeriodNumber - first.periodNumber
     );
 
     const existingNext = await attendanceRepository.findPeriodByClassAndNumber(
@@ -471,6 +468,10 @@ const resolveAuthorizedClassAccess = async (userId, userRole, classId) => {
   return { classItem, approvedApp, isAdmin, isPoster, isTutor };
 };
 
+// Gia sư nhận lại lớp không được xem buổi học (ảnh, liên hệ) của gia sư trước.
+const ownPeriods = (periods, approvedApp, isTutor) =>
+  isTutor ? periods.filter((p) => String(p.applicationId) === String(approvedApp._id)) : periods;
+
 // ──────────────────────────── API Nghiệp vụ Người dùng (Gia sư & Người đăng) ────────────────────────────
 
 const getClassOverview = async (userId, userRole, classId, query = {}) => {
@@ -478,7 +479,11 @@ const getClassOverview = async (userId, userRole, classId, query = {}) => {
     await resolveAuthorizedClassAccess(userId, userRole, classId);
 
   const now = new Date();
-  const periods = await syncPeriodsForClass(classItem, approvedApp, now);
+  const periods = ownPeriods(
+    await syncPeriodsForClass(classItem, approvedApp, now),
+    approvedApp,
+    isTutor
+  );
   if (!periods.length) {
     throw new AppError(MESSAGE.ATTENDANCE_CLASS_NOT_READY, HTTP_STATUS.BAD_REQUEST);
   }
@@ -487,6 +492,7 @@ const getClassOverview = async (userId, userRole, classId, query = {}) => {
   const openInPrevious =
     !query.periodId &&
     periods[1] &&
+    String(periods[1].applicationId) === String(periods[0].applicationId) &&
     (await attendanceRepository.findOpenSessionByPeriodId(periods[1]._id));
   const targetPeriod = query.periodId
     ? periods.find((p) => String(p._id) === String(query.periodId))
@@ -526,8 +532,16 @@ const getClassOverview = async (userId, userRole, classId, query = {}) => {
 };
 
 const getClassSessions = async (userId, userRole, classId, query = {}) => {
-  const { classItem, approvedApp } = await resolveAuthorizedClassAccess(userId, userRole, classId);
-  const periods = await syncPeriodsForClass(classItem, approvedApp);
+  const { classItem, approvedApp, isTutor } = await resolveAuthorizedClassAccess(
+    userId,
+    userRole,
+    classId
+  );
+  const periods = ownPeriods(
+    await syncPeriodsForClass(classItem, approvedApp),
+    approvedApp,
+    isTutor
+  );
   if (!periods.length) {
     throw new AppError(MESSAGE.ATTENDANCE_PERIOD_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
   }

@@ -11,6 +11,8 @@ const ROLES = require("../constants/role");
 const paymentRepository = require("../repositories/payment.repository");
 const classApplicationRepository = require("../repositories/class.application.repository");
 const userRepository = require("../repositories/user.repository");
+const promoRepository = require("../repositories/promo.repository");
+const promoService = require("./promo.service");
 const outboxService = require("./outbox.service");
 const attendanceService = require("./attendance.service");
 const { getProvider, listProviders } = require("./gateways");
@@ -21,12 +23,27 @@ const { withTransaction } = require("../utils/transaction");
 // Gia sư bấm thanh toán lại → giao dịch dở trước đó được nhả với mã này. Nếu sau đó cổng vẫn báo
 // giao dịch cũ đã trả tiền thì handleReturn ghi nhận bình thường.
 const EXPIRED_CODE = "expired";
+// Link cổng còn trả tiền được trong khoảng này → voucher chưa dùng được cho lớp khác.
+const PROMO_HOLD_MS = 30 * 60 * 1000;
+
+// Trừ voucher cá nhân vào phí nhận lớp (mã chung của trung tâm chỉ dành cho học phí).
+const applyVoucher = async (promoCode, fee, userId, applicationId) => {
+  const { promo, finalAmount } = await promoService.evaluatePromo(promoCode, fee, userId);
+  if (!promo.ownerUserId) {
+    throw new AppError(MESSAGE.PROMO_NOT_OWNED, HTTP_STATUS.UNPROCESSABLE_ENTITY);
+  }
+  const since = new Date(Date.now() - PROMO_HOLD_MS);
+  if (await paymentRepository.isPromoHeld(promo.code, applicationId, { since, expiredCode: EXPIRED_CODE })) {
+    throw new AppError(MESSAGE.PROMO_HELD_BY_PAYMENT, HTTP_STATUS.CONFLICT);
+  }
+  return { amount: finalAmount, promoCode: promo.code };
+};
 
 // Lấy danh sách cổng thanh toán đã cấu hình để gia sư chọn.
 const getAvailableProviders = () => listProviders().filter((p) => p.configured);
 
 // Khởi tạo thanh toán phí nhận lớp qua một cổng: kiểm tra điều kiện, tạo giao dịch pending, trả URL cổng.
-const initiateClassFeePayment = async (userId, applicationId, { providerKey, ipAddr, returnUrl, ipnUrl }) => {
+const initiateClassFeePayment = async (userId, applicationId, { providerKey, promoCode, ipAddr, returnUrl, ipnUrl }) => {
   const provider = getProvider(providerKey);
   if (!provider) throw new AppError(MESSAGE.PAYMENT_PROVIDER_INVALID, HTTP_STATUS.BAD_REQUEST);
   if (!provider.isConfigured()) {
@@ -49,7 +66,11 @@ const initiateClassFeePayment = async (userId, applicationId, { providerKey, ipA
   }
 
   const classItem = application.classId || {};
-  const amount = computeClassFee(classItem.finalFeePerMonth ?? classItem.feePerMonth);
+  if (classItem.deletedAt) throw new AppError(MESSAGE.CLASS_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
+  const fee = computeClassFee(classItem.finalFeePerMonth ?? classItem.feePerMonth);
+  const { amount, promoCode: appliedCode } = promoCode
+    ? await applyVoucher(promoCode, fee, userId, application._id)
+    : { amount: fee, promoCode: null };
   if (!amount || amount <= 0) {
     throw new AppError(MESSAGE.PAYMENT_INVALID_AMOUNT, HTTP_STATUS.BAD_REQUEST);
   }
@@ -71,6 +92,7 @@ const initiateClassFeePayment = async (userId, applicationId, { providerKey, ipA
         classId: classItem._id ?? application.classId,
         tutorUserId: userId,
         amount,
+        promoCode: appliedCode,
         provider: provider.key,
         status: PAYMENT_STATUS.PENDING,
         txnRef,
@@ -157,6 +179,11 @@ const handleReturn = async (providerKey, query) => {
     if (paidOk) {
       const application = await classApplicationRepository.markFeePaid(payment.applicationId, { session });
       if (application) {
+        if (payment.promoCode) {
+          // Null = voucher vừa hết hạn/đã dùng chỗ khác: tiền đã trả nên vẫn ghi nhận.
+          const promo = await promoRepository.findByCode(payment.promoCode);
+          if (promo) await promoRepository.incrementUsed(promo._id, { session });
+        }
         const period = await attendanceService.ensurePeriodForApprovedApplication(application._id, { session });
         posterId = period.posterId;
         message = `Bạn đã chuyển tiền phí nhận lớp cho mã lớp ${classCode} thành công. Xem chi tiết trong "Hóa đơn thanh toán".`;

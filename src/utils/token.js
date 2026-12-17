@@ -29,9 +29,18 @@ const generateRefreshToken = (payload) => {
   });
 };
 
+// userId → giây bắt đầu vô hiệu access token cũ (tài khoản bị khóa/xóa, đổi vai trò).
+// shortcut: nằm trong RAM của 1 tiến trình, restart thì token cũ sống nốt tối đa 15 phút;
+// chạy nhiều instance thì chuyển sang DB/Redis.
+const accessRevokedAt = new Map();
+const revokeAccessTokens = (userId) =>
+  accessRevokedAt.set(String(userId), Math.floor(Date.now() / 1000));
+
 // Xác thực access token
 const verifyAccessToken = (token) => {
-  return jwt.verify(token, process.env.ACCESS_TOKEN_SECRET, { algorithms: [JWT_ALG] });
+  const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET, { algorithms: [JWT_ALG] });
+  if (decoded.iat < accessRevokedAt.get(String(decoded.id))) throw new Error(MESSAGE.TOKEN_INVALID);
+  return decoded;
 };
 
 // Xác thực refresh token
@@ -135,6 +144,7 @@ module.exports = {
   generateAccessToken,
   generateRefreshToken,
   verifyAccessToken,
+  revokeAccessTokens,
   verifyRefreshToken,
   generateResetToken,
   verifyResetToken,

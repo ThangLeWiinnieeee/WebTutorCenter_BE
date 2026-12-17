@@ -50,7 +50,12 @@ const baseClassSchema = Joi.object({
   promoCode: Joi.string().trim().max(50).allow("", null).optional(),
 });
 
-const quoteClassSchema = baseClassSchema;
+// classId: báo giá lại khi sửa bài đã đăng
+const quoteClassSchema = baseClassSchema.keys({
+  classId: Joi.string()
+    .pattern(/^[0-9a-fA-F]{24}$/)
+    .optional(),
+});
 const createClassSchema = baseClassSchema;
 // Mời gia sư trực tiếp: như tạo lớp + bắt buộc id gia sư được mời (24 ký tự hex ObjectId)
 const createInviteSchema = baseClassSchema.keys({
@@ -88,6 +93,8 @@ const applicationListQuerySchema = paginationQuerySchema.keys({
   status: Joi.string()
     .valid("all", ...Object.values(CLASS_APPLICATION_STATUS))
     .optional(),
+  // Nhóm tab ở "Lớp của tôi", ưu tiên hơn status
+  group: Joi.string().valid("teaching", "waiting", "ended").optional(),
 });
 
 // Gia sư hủy đơn nhận lớp — bắt buộc nêu lý do

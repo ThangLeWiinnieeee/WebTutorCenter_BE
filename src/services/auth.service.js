@@ -203,14 +203,8 @@ const resendOtp = async ({ email, type = OTP_TYPE.REGISTER }) => {
     return { email };
   }
 
-  const user = await userRepository.findByEmail(email);
-  if (!user) {
-    throw new AppError(MESSAGE.USER_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
-  }
-
-  await _createAndSendOtp({ email, fullName: user.fullName, type });
-
-  return { email };
+  // Quên mật khẩu: mọi email nhận cùng một phản hồi, không lộ email nào có tài khoản.
+  return forgotPassword({ email });
 };
 
 // ─── FORGOT PASSWORD ───

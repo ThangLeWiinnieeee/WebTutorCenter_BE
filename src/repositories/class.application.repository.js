@@ -4,10 +4,11 @@ const {
   CLASS_APPLICATION_ORIGIN,
 } = require("../constants/classApplication");
 const { CLASS_STATUS } = require("../constants/class");
+const ClassModel = require("../models/class.model");
 
 // Đầy đủ các field bài đăng mà mapper/khu vực admin cần để hiển thị chi tiết.
 const POPULATE_CLASS =
-  "classCode subject summary description locationLabel provinceCode districtCode provinceName districtName contactPhone feePerSession feePerMonth finalFeePerMonth promoCode promoDiscount sessionsPerWeek minutesPerSession studentCount studentGender startDate availabilitySlots tutorGenderPref tutorLevelPref status createdBy createdAt";
+  "classCode subject summary description locationLabel provinceCode districtCode provinceName districtName contactPhone feePerSession feePerMonth finalFeePerMonth promoCode promoDiscount sessionsPerWeek minutesPerSession studentCount studentGender startDate availabilitySlots tutorGenderPref tutorLevelPref status createdBy createdAt deletedAt";
 const POPULATE_TUTOR_USER = "fullName email avatar gender";
 
 // Lớp đã "khóa" khỏi feed/danh sách công khai: người đăng đã chọn gia sư (selected),
@@ -171,10 +172,79 @@ const markNotSelected = async (applicationIds = [], { session } = {}) => {
   );
 };
 
-// Một trang đơn nhận lớp của gia sư (lọc theo trạng thái nếu có), mới nhất trước.
-const findByTutorIdPage = async (tutorId, { status, page = 1, limit = 10 }) => {
-  const filter = { tutorId };
-  if (status && status !== "all") filter.status = status;
+// Lớp gia sư đã nhận nhưng nay đã hoàn thành hoặc bị admin gỡ
+const findClosedClassIdsByTutor = async (tutorId) => {
+  const classIds = await ClassApplication.distinct("classId", {
+    tutorId,
+    status: CLASS_APPLICATION_STATUS.APPROVED,
+  });
+  return await ClassModel.distinct("_id", {
+    _id: { $in: classIds },
+    $or: [{ status: CLASS_STATUS.COMPLETED }, { deletedAt: { $ne: null } }],
+  });
+};
+
+// Các nhóm tab ở "Lớp của tôi": mỗi đơn thuộc đúng một nhóm
+const tutorGroupFilters = (closedClassIds) => ({
+  teaching: {
+    status: CLASS_APPLICATION_STATUS.APPROVED,
+    feePaid: true,
+    classId: { $nin: closedClassIds },
+  },
+  waiting: {
+    $or: [
+      {
+        status: {
+          $in: [
+            CLASS_APPLICATION_STATUS.PENDING,
+            CLASS_APPLICATION_STATUS.SELECTED,
+            CLASS_APPLICATION_STATUS.CANCEL_REQUESTED,
+          ],
+        },
+      },
+      {
+        status: CLASS_APPLICATION_STATUS.APPROVED,
+        feePaid: { $ne: true },
+        classId: { $nin: closedClassIds },
+      },
+    ],
+  },
+  ended: {
+    $or: [
+      {
+        status: {
+          $in: [
+            CLASS_APPLICATION_STATUS.REJECTED,
+            CLASS_APPLICATION_STATUS.NOT_SELECTED,
+            CLASS_APPLICATION_STATUS.CANCELLED,
+          ],
+        },
+      },
+      { status: CLASS_APPLICATION_STATUS.APPROVED, classId: { $in: closedClassIds } },
+    ],
+  },
+});
+
+// Số đơn mỗi nhóm → { teaching, waiting, ended }
+const countTutorGroups = async (tutorId, closedClassIds) => {
+  const entries = Object.entries(tutorGroupFilters(closedClassIds)).map(async ([group, filter]) => [
+    group,
+    await ClassApplication.countDocuments({ tutorId, ...filter }),
+  ]);
+  return Object.fromEntries(await Promise.all(entries));
+};
+
+// Một trang đơn nhận lớp của gia sư (lọc theo nhóm hoặc trạng thái), mới nhất trước.
+const findByTutorIdPage = async (
+  tutorId,
+  { status, group, closedClassIds = [], page = 1, limit = 10 },
+) => {
+  // Lời mời chưa nhận/đã từ chối nằm ở trang "Lời mời dạy lớp", không tính vào "tất cả".
+  const invitation = [CLASS_APPLICATION_STATUS.INVITED, CLASS_APPLICATION_STATUS.INVITE_DECLINED];
+  const filter = {
+    tutorId,
+    ...(tutorGroupFilters(closedClassIds)[group] ?? { status: status || { $nin: invitation } }),
+  };
   const skip = (Math.max(1, page) - 1) * limit;
   return await ClassApplication.find(filter)
     .populate("classId")
@@ -343,6 +413,16 @@ const countSelected = async () => {
   return await ClassApplication.countDocuments({ status: CLASS_APPLICATION_STATUS.SELECTED });
 };
 
+// Đơn/lời mời chưa kết thúc của một lớp (để báo gia sư khi admin gỡ lớp)
+const findOpenByClassId = async (classId, { session } = {}) => {
+  return await ClassApplication.find({
+    classId,
+    status: { $in: [...ACTIVE_STATUSES, CLASS_APPLICATION_STATUS.INVITED] },
+  })
+    .session(session || null)
+    .populate({ path: "tutorId", select: "userId" });
+};
+
 // Đếm số đơn "đang hoạt động" của một bài đăng (pending/selected/approved/cancel_requested).
 // Dùng để chặn chủ bài đăng sửa/xóa khi đã có gia sư ứng tuyển hoặc nhận lớp.
 const countActiveByClassId = async (classId, { session } = {}) => {
@@ -472,6 +552,8 @@ module.exports = {
   resetOtherSelectedToPending,
   markNotSelected,
   findByTutorIdPage,
+  findClosedClassIdsByTutor,
+  countTutorGroups,
   countByTutorIdGrouped,
   findCancellationsPage,
   countCancellationsGrouped,
@@ -488,6 +570,7 @@ module.exports = {
   guardFeePayment,
   countSelected,
   countAll,
+  findOpenByClassId,
   countActiveByClassId,
   countByClassId,
   countByClassIds,

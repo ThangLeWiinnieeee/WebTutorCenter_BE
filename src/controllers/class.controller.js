@@ -6,7 +6,7 @@ const MESSAGE = require("../constants/message");
 // Báo giá học phí cho lớp dựa trên tham số đầu vào
 const quoteClass = async (req, res, next) => {
   try {
-    const quote = await classService.quoteClass(req.body);
+    const quote = await classService.quoteClass(req.body, req.user.id);
     return successResponse(res, {
       message: MESSAGE.QUOTE_SUCCESS,
       data: quote,

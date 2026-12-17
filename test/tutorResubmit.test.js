@@ -60,6 +60,17 @@ for (const status of ["pending", "approved"]) {
   });
 }
 
+test("CCCD đã thuộc tài khoản gia sư khác thì không đăng ký được", async (t) => {
+  const calls = stub(t);
+  t.mock.method(cccdService, "consumeVerificationReceipt", () => ({ idNumberHash: "h1" }));
+  t.mock.method(tutorRepository, "isCccdUsedByOther", async () => true);
+  await assert.rejects(
+    () => tutorService.registerTutor(USER_ID, formData()),
+    (err) => err.statusCode === 409 && err.message === MESSAGE.CCCD_ALREADY_USED,
+  );
+  assert.equal(calls.create.mock.callCount(), 0);
+});
+
 test("gửi lại 2 lần cùng lúc: lần đến sau nhận 409, không gửi thêm thông báo", async (t) => {
   const calls = stub(t, { existing: { _id: "tutor-1", status: "rejected" }, transitioned: null });
   await assert.rejects(

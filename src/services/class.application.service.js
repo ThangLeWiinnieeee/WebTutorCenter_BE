@@ -12,10 +12,12 @@ const tutorRepository = require("../repositories/tutor.repository");
 const userRepository = require("../repositories/user.repository");
 const tutorService = require("./tutor.service");
 const outboxService = require("./outbox.service");
+const attendanceService = require("./attendance.service");
 const learnerAffinityService = require("./learnerAffinity.service");
 const { ClassApplicationMapper } = require("../mappers");
 const { buildPagination } = require("../utils/pagination");
 const { withTransaction } = require("../utils/transaction");
+const { minClassStartDate } = require("../utils/classStartDate");
 const { randomUUID } = require("node:crypto");
 
 const OCCUPATION_TO_LEVEL = {
@@ -77,6 +79,11 @@ const applyForClass = async (userId, classId) => {
 
   if (tutor.status !== TUTOR_STATUS.APPROVED) {
     throw new AppError(MESSAGE.TUTOR_NOT_APPROVED, HTTP_STATUS.FORBIDDEN);
+  }
+
+  // Lớp mời đích danh: gia sư khác coi như không thấy lớp, kể cả khi có link.
+  if (classItem.requestedTutorId && String(classItem.requestedTutorId) !== String(tutor._id)) {
+    throw new AppError(MESSAGE.CLASS_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
   }
 
   // Bắt buộc có hồ sơ chứng thực đầy đủ (CCCD + thẻ sinh viên/bằng cấp) trước khi nhận lớp
@@ -238,12 +245,20 @@ const getMyApplications = async (userId, query = {}) => {
   const tutor = await tutorRepository.findByUserId(userId);
   if (!tutor) throw new AppError(MESSAGE.TUTOR_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
 
-  const { page = 1, limit = 10 } = query;
+  const { page = 1, limit = 10, group } = query;
   const status = query.status && query.status !== "all" ? query.status : null;
 
-  const [docs, grouped] = await Promise.all([
-    classApplicationRepository.findByTutorIdPage(tutor._id, { status, page, limit }),
+  const closedClassIds = await classApplicationRepository.findClosedClassIdsByTutor(tutor._id);
+  const [docs, grouped, groupCounts] = await Promise.all([
+    classApplicationRepository.findByTutorIdPage(tutor._id, {
+      status,
+      group,
+      closedClassIds,
+      page,
+      limit,
+    }),
     classApplicationRepository.countByTutorIdGrouped(tutor._id),
+    classApplicationRepository.countTutorGroups(tutor._id, closedClassIds),
   ]);
 
   const counts = {
@@ -262,8 +277,9 @@ const getMyApplications = async (userId, query = {}) => {
     not_selected: grouped.not_selected,
     cancel_requested: grouped.cancel_requested,
     cancelled: grouped.cancelled,
+    ...groupCounts,
   };
-  const totalItems = status ? counts[status] ?? 0 : counts.all;
+  const totalItems = counts[group || status || "all"] ?? 0;
 
   return {
     applications: ClassApplicationMapper.toMineDTOs(docs),
@@ -286,7 +302,43 @@ const notifyAdmins = async (type, message, { session, dedupePrefix }) => {
   }
 };
 
-// Gia sư rút/huỷ đơn nhận lớp (pending: huỷ ngay; approved: gửi yêu cầu huỷ chờ admin duyệt)
+// Lớp mở lại mà ngày bắt đầu đã qua/quá gần → dời đến hôm nay + ngần này ngày để kịp tìm gia sư mới.
+const REOPEN_LEAD_DAYS = 7;
+
+// Gia sư rời lớp đã ghép → mở lại bài ở dạng công khai, trừ thống kê, đóng kỳ điểm danh, báo người đăng.
+const reopenClass = async (application, { session }) => {
+  const classItem = application.classId;
+  const keepsDate = new Date(classItem.startDate) >= minClassStartDate();
+  const startDate = minClassStartDate(REOPEN_LEAD_DAYS);
+  const reopened = await classRepository.transitionStatus(
+    classItem._id,
+    CLASS_STATUS.MATCHED,
+    {
+      status: CLASS_STATUS.OPEN,
+      requestedTutorId: null,
+      completedByPoster: false,
+      completedByTutor: false,
+      completedAt: null,
+      ...(keepsDate ? {} : { startDate, selectionReminderSentAt: null }),
+    },
+    { session },
+  );
+  if (!reopened) throw new AppError(MESSAGE.CLASS_COMPLETE_ONLY_MATCHED, HTTP_STATUS.CONFLICT);
+
+  await tutorRepository.decrementClassStats(application.tutorId._id, { session });
+  await attendanceService.handleApplicationCancelled(application._id, { session });
+  const dateNote = keepsDate
+    ? ""
+    : ` Ngày bắt đầu được dời sang ${startDate.toLocaleDateString("vi-VN", { timeZone: "UTC" })}, bạn có thể sửa lại trong "Bài đăng của tôi".`;
+  await outboxService.enqueueNotification({
+    dedupeKey: `class-application:${application._id}:cancellation-approved:poster`,
+    userId: reopened.createdBy,
+    type: NOTIFICATION_TYPES.CLASS_APPLICATION_CANCELLED,
+    message: `Gia sư đã hủy nhận lớp ${classItem.classCode} (Môn: ${classItem.subject}) của bạn. Bài đăng đã mở lại công khai để gia sư khác ứng tuyển.${dateNote}`,
+  }, { session });
+};
+
+// Gia sư rút/huỷ đơn nhận lớp: chưa đóng phí thì huỷ ngay; đã đóng phí thì gửi yêu cầu chờ admin duyệt
 const cancelApplication = async (userId, applicationId, reason) => {
   const application = await classApplicationRepository.findById(applicationId);
   if (!application) throw new AppError(MESSAGE.CLASS_APPLICATION_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
@@ -299,16 +351,41 @@ const cancelApplication = async (userId, applicationId, reason) => {
 
   const classItem = application.classId;
 
-  if (application.status === CLASS_APPLICATION_STATUS.PENDING) {
+  const { status } = application;
+  const unpaidApproved = status === CLASS_APPLICATION_STATUS.APPROVED && !application.feePaid;
+
+  if (
+    status === CLASS_APPLICATION_STATUS.PENDING ||
+    status === CLASS_APPLICATION_STATUS.SELECTED ||
+    unpaidApproved
+  ) {
     await withTransaction(async (session) => {
+      // Tiền vừa về trong lúc bấm hủy → phải đi đường xin admin duyệt.
+      if (
+        unpaidApproved &&
+        !(await classApplicationRepository.guardFeePayment(applicationId, { session }))
+      ) {
+        throw new AppError(MESSAGE.CLASS_APPLICATION_CANCEL_INVALID_STATUS, HTTP_STATUS.CONFLICT);
+      }
       const transitioned = await classApplicationRepository.transitionStatus(
         applicationId,
-        CLASS_APPLICATION_STATUS.PENDING,
+        status,
         { status: CLASS_APPLICATION_STATUS.CANCELLED, cancellationReason: reason },
         { session },
       );
       if (!transitioned) {
         throw new AppError(MESSAGE.CLASS_APPLICATION_CANCEL_INVALID_STATUS, HTTP_STATUS.CONFLICT);
+      }
+      if (unpaidApproved) await reopenClass(application, { session });
+      if (status === CLASS_APPLICATION_STATUS.SELECTED) {
+        const invited = application.origin === CLASS_APPLICATION_ORIGIN.INVITE;
+        if (invited) await classRepository.openToPublic(classItem._id, { session });
+        await outboxService.enqueueNotification({
+          dedupeKey: `class-application:${applicationId}:withdrawn:poster`,
+          userId: classItem.createdBy?._id ?? classItem.createdBy,
+          type: NOTIFICATION_TYPES.CLASS_APPLICATION_CANCELLED,
+          message: `Gia sư bạn chọn đã rút khỏi lớp ${classItem.classCode} (Môn: ${classItem.subject}). ${invited ? "Bài đăng đã chuyển sang công khai để gia sư khác ứng tuyển." : "Bạn vui lòng chọn gia sư khác."}`,
+        }, { session });
       }
       await notifyAdmins(
         NOTIFICATION_TYPES.CLASS_APPLICATION_CANCELLED,
@@ -319,7 +396,7 @@ const cancelApplication = async (userId, applicationId, reason) => {
     return ClassApplicationMapper.toMineDTO(await classApplicationRepository.findById(applicationId));
   }
 
-  if (application.status === CLASS_APPLICATION_STATUS.APPROVED) {
+  if (status === CLASS_APPLICATION_STATUS.APPROVED) {
     const transitionId = randomUUID();
     await withTransaction(async (session) => {
       const matchedClass = await classRepository.guardMatched(classItem._id, { session });
@@ -483,4 +560,5 @@ module.exports = {
   acceptInvitation,
   declineInvitation,
   withdrawTutorApplications,
+  reopenClass,
 };
