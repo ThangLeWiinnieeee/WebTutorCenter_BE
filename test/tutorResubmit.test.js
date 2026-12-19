@@ -65,10 +65,20 @@ test("CCCD đã thuộc tài khoản gia sư khác thì không đăng ký đư�
   t.mock.method(cccdService, "consumeVerificationReceipt", () => ({ idNumberHash: "h1" }));
   t.mock.method(tutorRepository, "isCccdUsedByOther", async () => true);
   await assert.rejects(
-    () => tutorService.registerTutor(USER_ID, formData()),
+    () => tutorService.registerTutor(USER_ID, { ...formData(), cccdVerificationReceipt: "receipt" }),
     (err) => err.statusCode === 409 && err.message === MESSAGE.CCCD_ALREADY_USED,
   );
   assert.equal(calls.create.mock.callCount(), 0);
+});
+
+test("không quét CCCD vẫn đăng ký được, nộp lại thì xóa kết quả quét cũ", async (t) => {
+  const calls = stub(t, { transitioned: { _id: "tutor-1", status: "pending" } });
+  await tutorService.registerTutor(USER_ID, formData());
+  assert.equal(calls.create.mock.calls[0].arguments[0].cccdVerification, null);
+
+  tutorRepository.findByUserId.mock.mockImplementation(async () => ({ _id: "tutor-1", status: "rejected" }));
+  await tutorService.registerTutor(USER_ID, formData());
+  assert.equal(calls.transition.mock.calls[0].arguments[2].cccdVerification, null);
 });
 
 test("gửi lại 2 lần cùng lúc: lần đến sau nhận 409, không gửi thêm thông báo", async (t) => {
