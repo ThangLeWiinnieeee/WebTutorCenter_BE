@@ -51,15 +51,18 @@ const registerTutor = async (userId, tutorData) => {
     throw new AppError(MESSAGE.TUTOR_ALREADY_REGISTERED, HTTP_STATUS.CONFLICT);
   }
 
-  tutorData.cccdVerification = cccdService.consumeVerificationReceipt(
-    tutorData.cccdVerificationReceipt,
-    userId,
-    tutorData.cccdFrontImage,
-    tutorData.cccdBackImage
-  );
+  // Quét CCCD đang tạm ẩn: không có biên nhận thì admin tự đối chiếu ảnh khi duyệt.
+  tutorData.cccdVerification = tutorData.cccdVerificationReceipt
+    ? cccdService.consumeVerificationReceipt(
+        tutorData.cccdVerificationReceipt,
+        userId,
+        tutorData.cccdFrontImage,
+        tutorData.cccdBackImage
+      )
+    : null;
   delete tutorData.cccdVerificationReceipt;
   // shortcut: 2 tài khoản nộp cùng lúc vẫn lọt; cần chặn tuyệt đối thì thêm unique index.
-  const { idNumberHash } = tutorData.cccdVerification;
+  const idNumberHash = tutorData.cccdVerification?.idNumberHash;
   if (idNumberHash && (await tutorRepository.isCccdUsedByOther(idNumberHash, userId))) {
     throw new AppError(MESSAGE.CCCD_ALREADY_USED, HTTP_STATUS.CONFLICT);
   }
