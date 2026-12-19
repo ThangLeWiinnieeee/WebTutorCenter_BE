@@ -30,10 +30,9 @@ const AppError = require("../utils/AppError");
 const { UserMapper } = require("../mappers");
 const { OAuth2Client } = require("google-auth-library");
 
-// Client ID verify Google ID token phải trùng client ID FE dùng phát token;
-// tách khỏi GOOGLE_CLIENT_ID (Gmail API), fallback về GOOGLE_CLIENT_ID cho cấu hình cũ.
-const GOOGLE_LOGIN_CLIENT_ID = process.env.GOOGLE_LOGIN_CLIENT_ID || process.env.GOOGLE_CLIENT_ID;
-const googleClient = new OAuth2Client(GOOGLE_LOGIN_CLIENT_ID);
+// Web và mobile có thể phát ID token từ hai client khác nhau của dự án → nhận cả hai.
+const GOOGLE_CLIENT_IDS = [process.env.GOOGLE_LOGIN_CLIENT_ID, process.env.GOOGLE_CLIENT_ID].filter(Boolean);
+const googleClient = new OAuth2Client();
 
 // Cấp access token + refresh token và lưu refresh token cho người dùng
 // `device` là dữ liệu thuần do controller trích từ request HTTP.
@@ -386,10 +385,12 @@ const googleLogin = async ({ credential }, device) => {
   try {
     const ticket = await googleClient.verifyIdToken({
       idToken: credential,
-      audience: GOOGLE_LOGIN_CLIENT_ID,
+      audience: GOOGLE_CLIENT_IDS,
     });
     payload = ticket.getPayload();
-  } catch {
+  } catch (error) {
+    // Phần sau dấu ":" có thể chứa nội dung token (email) nên không ghi ra log.
+    console.warn("[auth] Google token bị từ chối:", error.message.split(":")[0]);
     throw new AppError(MESSAGE.GOOGLE_TOKEN_INVALID, HTTP_STATUS.UNAUTHORIZED);
   }
 
