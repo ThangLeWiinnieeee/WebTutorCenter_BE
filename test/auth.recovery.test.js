@@ -1,10 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { generateKeyPairSync } = require("node:crypto");
+const jwt = require("jsonwebtoken");
 const { OAuth2Client } = require("google-auth-library");
 
 process.env.ACCESS_TOKEN_SECRET ||= "test-access-secret-at-least-32-characters";
 process.env.REFRESH_TOKEN_SECRET ||= "test-refresh-secret-at-least-32-characters";
 process.env.GOOGLE_LOGIN_CLIENT_ID ||= "test-client.apps.googleusercontent.com";
+process.env.GOOGLE_CLIENT_ID ||= "test-second-client.apps.googleusercontent.com";
 
 const emailUtils = require("../src/utils/email");
 let mailError;
@@ -128,4 +131,26 @@ test("Google login từ chối email chưa verified và tạo tên fallback hợ
   assert.equal(createdUser.email, "a@gmail.com");
   assert.equal(createdUser.fullName, "Người dùng Google");
   assert.equal(result.user.fullName, "Người dùng Google");
+});
+
+test("Google login nhận token của cả hai client dự án, từ chối client lạ", async (t) => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = publicKey.export({ type: "spki", format: "pem" });
+  t.mock.method(OAuth2Client.prototype, "getFederatedSignonCertsAsync", async () => ({ certs: { k1: pem } }));
+  t.mock.method(userRepository, "findByEmail", async () => ({
+    _id: "google-id", email: "a@gmail.com", fullName: "A", role: "user", type: ACCOUNT_TYPE.GOOGLE, isActive: true,
+  }));
+  t.mock.method(userRepository, "addSession", async () => ({}));
+  t.mock.method(console, "warn", () => {});
+  const login = (audience) =>
+    authService.googleLogin({
+      credential: jwt.sign({ email: "a@gmail.com", email_verified: true }, privateKey, {
+        algorithm: "RS256", keyid: "k1", issuer: "https://accounts.google.com", audience, expiresIn: "1h",
+      }),
+    });
+
+  assert.ok((await login(process.env.GOOGLE_LOGIN_CLIENT_ID)).accessToken);
+  assert.ok((await login(process.env.GOOGLE_CLIENT_ID)).accessToken);
+  const error = await getError(() => login("stranger.apps.googleusercontent.com"));
+  assert.deepStrictEqual(error, { message: MESSAGE.GOOGLE_TOKEN_INVALID, statusCode: 401 });
 });
