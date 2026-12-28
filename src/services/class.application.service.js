@@ -306,7 +306,7 @@ const notifyAdmins = async (type, message, { session, dedupePrefix }) => {
 const REOPEN_LEAD_DAYS = 7;
 
 // Gia sư rời lớp đã ghép → mở lại bài ở dạng công khai, trừ thống kê, đóng kỳ điểm danh, báo người đăng.
-const reopenClass = async (application, { session }) => {
+const reopenClass = async (application, { session, posterNote = "" }) => {
   const classItem = application.classId;
   const keepsDate = new Date(classItem.startDate) >= minClassStartDate();
   const startDate = minClassStartDate(REOPEN_LEAD_DAYS);
@@ -334,7 +334,7 @@ const reopenClass = async (application, { session }) => {
     dedupeKey: `class-application:${application._id}:cancellation-approved:poster`,
     userId: reopened.createdBy,
     type: NOTIFICATION_TYPES.CLASS_APPLICATION_CANCELLED,
-    message: `Gia sư đã hủy nhận lớp ${classItem.classCode} (Môn: ${classItem.subject}) của bạn. Bài đăng đã mở lại công khai để gia sư khác ứng tuyển.${dateNote}`,
+    message: `Gia sư đã hủy nhận lớp ${classItem.classCode} (Môn: ${classItem.subject}) của bạn. Bài đăng đã mở lại công khai để gia sư khác ứng tuyển.${dateNote}${posterNote}`,
   }, { session });
 };
 

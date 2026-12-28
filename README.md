@@ -385,7 +385,7 @@ Mỗi nhóm là một router con (`<chức năng>Admin.routes.js`) mount trong `
 - **Application cancellations** (`/application-cancellations`): `GET /`, `PATCH /:id/approve|reject`
 - **Reviews** (`/reviews`): `GET /tutors`, `GET /tutors/:tutorId`, `DELETE /:id`
 - **Profile changes** (`/profile-changes`): `GET /`, `PATCH /:id/approve|reject`
-- **Payments** (`/payments`): `GET /` — hóa đơn phí nhận lớp của toàn hệ thống
+- **Payments** (`/payments`): `GET /` — hóa đơn phí nhận lớp của toàn hệ thống (`status=refund_due` để lọc cần hoàn tiền), `PATCH /:id/refund` — xác nhận đã hoàn tiền
 - **Stats** (`/stats`): `GET /summary` — số liệu tổng hợp cho dashboard và trang thống kê
 
 ### Settings — `/api/settings`
@@ -403,7 +403,7 @@ Mỗi nhóm là một router con (`<chức năng>Admin.routes.js`) mount trong `
   - Hạn refresh token là `REFRESH_TOKEN_TTL_DAYS` (mặc định 30) — vì có xoay vòng nên đây là **hạn không hoạt động**: còn dùng app thì phiên tự gia hạn, im lặng quá lâu mới phải đăng nhập lại. Một biến này chi phối cả hạn JWT lẫn `maxAge` cookie để hai giá trị không lệch nhau.
   - `/auth/logout` chỉ đóng phiên của thiết bị đang gọi. Mất cookie (không xác định được phiên) thì đóng hết, tránh phiên mồ côi không ai gỡ được.
 - **Mật khẩu**: quy tắc độ mạnh nằm ở `constants/password.js` (tối thiểu 10 ký tự, có in hoa và ký tự đặc biệt), dùng chung cho đăng ký, đặt lại và đổi mật khẩu. Đặt lại mật khẩu qua OTP quên mật khẩu sẽ **đóng sạch mọi phiên** vì tình huống này thường do nghi lộ tài khoản; đổi mật khẩu khi đang đăng nhập thì người dùng tự chọn có thu hồi thiết bị khác hay không.
-- **Thanh toán phí nhận lớp**: đơn được duyệt → gia sư trả phí (`CLASS_FEE_RATE`, hiện 12% học phí tháng đầu, làm tròn tới 1.000đ) qua cổng sandbox tự chọn. BE tạo giao dịch `pending` + URL cổng; cổng gọi về `/return` (redirect người dùng) và `/ipn` (server-to-server), cả hai xác thực bằng chữ ký rồi chuyển giao dịch sang `success`/`failed`.
+- **Thanh toán phí nhận lớp**: đơn được duyệt → gia sư trả phí (`CLASS_FEE_RATE`, hiện 25% học phí tháng đầu, làm tròn tới 1.000đ) qua cổng sandbox tự chọn. Admin duyệt hủy khi lớp học chưa đủ 25% số buổi tháng đầu → ghi nợ hoàn cọc (`refundDueAt`), admin chuyển tiền rồi xác nhận. BE tạo giao dịch `pending` + URL cổng; cổng gọi về `/return` (redirect người dùng) và `/ipn` (server-to-server), cả hai xác thực bằng chữ ký rồi chuyển giao dịch sang `success`/`failed`.
 - **Gia sư**: user gửi hồ sơ kèm ảnh giấy tờ (CCCD + thẻ sinh viên/bằng cấp) → `tutor.service` tạo profile `PENDING` + notify; `tutorAdmin.service` approve (→ `APPROVED`, nâng role user lên `tutor`) hoặc reject (kèm lý do). Gia sư phải có hồ sơ giấy tờ đầy đủ trước khi được nhận/được mời lớp.
 - **Đổi hồ sơ gia sư**: tutor gửi `profile change request` (whitelist field) → notify admin → `profileChangeAdmin.service` duyệt mới áp dụng vào Tutor.
 - **Vòng đời bài đăng** (`CLASS_STATUS`): `open` → `matched` (đã ghép gia sư) / `expired` (quá giờ chưa có ai nhận) → `completed` (hai phía xác nhận). Job mỗi 15 phút tự đánh dấu `expired` và nhắc người đăng chọn gia sư khi còn tối đa 2 ngày. Notification/email đi qua outbox; danh sách công khai ẩn `matched`, `expired`, `completed` và lớp tutor đã ứng tuyển.

@@ -18,4 +18,18 @@ const getPayments = async (req, res, next) => {
   }
 };
 
-module.exports = { getPayments };
+// Xác nhận đã hoàn tiền cho gia sư
+const confirmRefund = async (req, res, next) => {
+  try {
+    const payment = await paymentAdminService.confirmRefund(req.params.id);
+    return successResponse(res, {
+      statusCode: HTTP_STATUS.OK,
+      message: MESSAGE.PAYMENT_REFUND_SUCCESS,
+      data: { payment },
+    });
+  } catch (error) {
+    handleError(error, res, next);
+  }
+};
+
+module.exports = { getPayments, confirmRefund };
