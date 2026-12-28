@@ -50,6 +50,28 @@ const transitionStatus = async (id, expectedStatus, updateData, { session } = {}
   );
 };
 
+// Ghi nợ hoàn tiền cho giao dịch đã trả thành công (null = không có giao dịch nào cần ghi thêm).
+const markRefundDue = async (filter, { session } = {}) => {
+  return Payment.findOneAndUpdate(
+    { ...filter, status: PAYMENT_STATUS.SUCCESS, refundDueAt: null },
+    { $set: { refundDueAt: new Date() } },
+    { new: true, session },
+  );
+};
+
+const REFUND_PENDING = { refundDueAt: { $ne: null }, refundedAt: null };
+
+// Admin xác nhận đã hoàn tiền; có điều kiện nên bấm hai lần chỉ ghi nhận một lần.
+const markRefunded = async (id, { session } = {}) => {
+  return Payment.findOneAndUpdate(
+    { _id: id, ...REFUND_PENDING },
+    { $set: { refundedAt: new Date() } },
+    { new: true, session },
+  ).populate("classId", POPULATE_CLASS);
+};
+
+const countRefundPending = async () => Payment.countDocuments(REFUND_PENDING);
+
 // Một trang hóa đơn thanh toán phí nhận lớp của một gia sư (mới nhất trước).
 const findByTutorUserIdPage = async (tutorUserId, { page = 1, limit = 10 } = {}) => {
   const skip = (Math.max(1, page) - 1) * limit;
@@ -70,7 +92,8 @@ const ADMIN_POPULATE_USER = "fullName email avatar";
 // Một trang danh sách thanh toán cho admin (lọc theo trạng thái / cổng), mới nhất trước.
 const findPageForAdmin = async ({ page = 1, limit = 10, status, provider } = {}) => {
   const filter = {};
-  if (status && status !== "all") filter.status = status;
+  if (status === "refund_due") Object.assign(filter, REFUND_PENDING);
+  else if (status && status !== "all") filter.status = status;
   if (provider && provider !== "all") filter.provider = provider;
   const skip = (Math.max(1, page) - 1) * limit;
   const [docs, totalItems] = await Promise.all([
@@ -86,16 +109,23 @@ const findPageForAdmin = async ({ page = 1, limit = 10, status, provider } = {})
 };
 
 // Đếm + tổng tiền theo trạng thái (cho thẻ tóm tắt trang quản lý): [{ _id, count, amount }].
+// Tiền phải hoàn không tính vào doanh thu.
 const aggregateStatusSummary = async () => {
   return await Payment.aggregate([
-    { $group: { _id: "$status", count: { $sum: 1 }, amount: { $sum: "$amount" } } },
+    {
+      $group: {
+        _id: "$status",
+        count: { $sum: 1 },
+        amount: { $sum: { $cond: [{ $ifNull: ["$refundDueAt", false] }, 0, "$amount"] } },
+      },
+    },
   ]);
 };
 
 // Doanh thu (phí nhận lớp THÀNH CÔNG) theo ngày kể từ `since` — [{ date:"YYYY-MM-DD", amount, count }].
 const aggregateRevenueByDay = async (since) => {
   return await Payment.aggregate([
-    { $match: { status: PAYMENT_STATUS.SUCCESS, paidAt: { $gte: since } } },
+    { $match: { status: PAYMENT_STATUS.SUCCESS, refundDueAt: null, paidAt: { $gte: since } } },
     {
       $group: {
         _id: { $dateToString: { format: "%Y-%m-%d", date: "$paidAt", timezone: TZ } },
@@ -110,7 +140,7 @@ const aggregateRevenueByDay = async (since) => {
 // Doanh thu thành công theo tháng kể từ `since` — [{ month:"YYYY-MM", amount, count }].
 const aggregateRevenueByMonth = async (since) => {
   return await Payment.aggregate([
-    { $match: { status: PAYMENT_STATUS.SUCCESS, paidAt: { $gte: since } } },
+    { $match: { status: PAYMENT_STATUS.SUCCESS, refundDueAt: null, paidAt: { $gte: since } } },
     {
       $group: {
         _id: { $dateToString: { format: "%Y-%m", date: "$paidAt", timezone: TZ } },
@@ -128,6 +158,9 @@ module.exports = {
   releasePending,
   isPromoHeld,
   transitionStatus,
+  markRefundDue,
+  markRefunded,
+  countRefundPending,
   findByTutorUserIdPage,
   findPageForAdmin,
   aggregateStatusSummary,

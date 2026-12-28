@@ -1,6 +1,7 @@
 const classApplicationRepository = require("../repositories/class.application.repository");
 const outboxService = require("./outbox.service");
 const classApplicationService = require("./class.application.service");
+const paymentService = require("./payment.service");
 const { NOTIFICATION_TYPES } = require("../constants/notification");
 const { CLASS_APPLICATION_STATUS } = require("../constants/classApplication");
 const AppError = require("../utils/AppError");
@@ -58,12 +59,13 @@ const approveCancellation = async (applicationId) => {
       throw new AppError(MESSAGE.CLASS_APPLICATION_CANCEL_NOT_REQUESTED, HTTP_STATUS.CONFLICT);
     }
 
-    await classApplicationService.reopenClass(application, { session });
+    const { tutorNote, posterNote } = await paymentService.settleDeposit(application, { session });
+    await classApplicationService.reopenClass(application, { session, posterNote });
     await outboxService.enqueueNotification({
       dedupeKey: `class-application:${applicationId}:cancellation-approved`,
       userId: tutorUserId,
       type: NOTIFICATION_TYPES.CLASS_APPLICATION_CANCEL_APPROVED,
-      message: `Yêu cầu hủy lớp ${classItem.classCode} (Môn: ${classItem.subject}) của bạn đã được duyệt.`,
+      message: `Yêu cầu hủy lớp ${classItem.classCode} (Môn: ${classItem.subject}) của bạn đã được duyệt.${tutorNote}`,
     }, { session });
   });
 

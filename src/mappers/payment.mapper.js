@@ -15,6 +15,8 @@ class PaymentMapper {
       txnRef: payment.txnRef,
       gatewayResponseCode: payment.gatewayResponseCode ?? null,
       paidAt: payment.paidAt ?? null,
+      refundDueAt: payment.refundDueAt ?? null,
+      refundedAt: payment.refundedAt ?? null,
       createdAt: payment.createdAt,
       classItem: {
         id: classItem._id ?? payment.classId,
@@ -45,6 +47,8 @@ class PaymentMapper {
       txnRef: payment.txnRef,
       gatewayResponseCode: payment.gatewayResponseCode ?? null,
       paidAt: payment.paidAt ?? null,
+      refundDueAt: payment.refundDueAt ?? null,
+      refundedAt: payment.refundedAt ?? null,
       createdAt: payment.createdAt,
       tutor: {
         id: tutor._id ?? null,

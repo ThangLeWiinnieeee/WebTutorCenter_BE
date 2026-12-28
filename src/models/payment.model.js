@@ -61,6 +61,16 @@ const paymentSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Trung tâm phải hoàn tiền cho gia sư từ lúc này (null = không phải hoàn)
+    refundDueAt: {
+      type: Date,
+      default: null,
+    },
+    // Admin xác nhận đã chuyển tiền hoàn
+    refundedAt: {
+      type: Date,
+      default: null,
+    },
   },
   { timestamps: true }
 );

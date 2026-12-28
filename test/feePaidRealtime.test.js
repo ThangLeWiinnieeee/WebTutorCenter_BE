@@ -8,6 +8,7 @@ const emitted = [];
 let committed = false;
 let updates;
 let notices;
+let refundDue;
 socket.emitToUser = (userId, event) => emitted.push({ userId, event, committed });
 
 const gateways = require("../src/services/gateways");
@@ -37,6 +38,7 @@ const returnFromGateway = async (t, success, { verified = true, status = "pendin
   t.mock.method(paymentRepository, "findByTxnRef", async () => payment);
   updates = t.mock.method(paymentRepository, "transitionStatus", async () => payment).mock;
   t.mock.method(classApplicationRepository, "markFeePaid", async () => (feePaidBefore ? null : { _id: "app-1" }));
+  refundDue = t.mock.method(paymentRepository, "markRefundDue", async () => payment).mock;
   t.mock.method(userRepository, "findAllByRole", async () => [{ _id: "admin-1" }]);
   t.mock.method(attendanceService, "ensurePeriodForApprovedApplication", async () => ({ posterId: "poster-1" }));
   notices = t.mock.method(outboxService, "enqueueNotification", async () => {}).mock;
@@ -74,6 +76,7 @@ test("trả tiền hai lần cho một lớp: lưu giao dịch và báo admin ho
   const sent = notices.calls.map((call) => call.arguments[0]);
   assert.deepEqual(sent.map((n) => n.userId), ["admin-1", "tutor-u1"]);
   assert.match(sent[0].message, /hoàn tiền/);
+  assert.deepEqual(refundDue.calls[0].arguments[0], { _id: "pay-1" });
   assert.deepEqual(emitted.filter((e) => e.userId), []);
 });
 

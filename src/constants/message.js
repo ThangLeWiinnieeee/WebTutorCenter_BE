@@ -105,6 +105,8 @@ const MESSAGE = {
   PAYMENT_PROVIDER_INVALID: "Cổng thanh toán không hợp lệ",
   PAYMENT_PROVIDERS_LIST_SUCCESS: "Lấy danh sách cổng thanh toán thành công",
   PAYMENT_ADMIN_LIST_SUCCESS: "Lấy danh sách thanh toán thành công",
+  PAYMENT_REFUND_SUCCESS: "Đã ghi nhận hoàn tiền cho gia sư",
+  PAYMENT_REFUND_NOT_DUE: "Giao dịch này không cần hoàn tiền hoặc đã được hoàn",
   STATS_SUMMARY_SUCCESS: "Lấy thống kê thành công",
 
   // Người đăng chọn gia sư từ danh sách ứng tuyển

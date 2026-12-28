@@ -4,12 +4,14 @@ const { emitToUser } = require("../configs/socket");
 const AppError = require("../utils/AppError");
 const HTTP_STATUS = require("../constants/status");
 const MESSAGE = require("../constants/message");
-const { PAYMENT_STATUS, computeClassFee } = require("../constants/payment");
+const { PAYMENT_STATUS, computeClassFee, isDepositRefundable } = require("../constants/payment");
+const { ATTENDANCE_LIMITS } = require("../constants/attendance");
 const { CLASS_APPLICATION_STATUS } = require("../constants/classApplication");
 const { NOTIFICATION_TYPES, NOTIFICATION_AUDIENCE } = require("../constants/notification");
 const ROLES = require("../constants/role");
 const paymentRepository = require("../repositories/payment.repository");
 const classApplicationRepository = require("../repositories/class.application.repository");
+const attendanceRepository = require("../repositories/attendance.repository");
 const userRepository = require("../repositories/user.repository");
 const promoRepository = require("../repositories/promo.repository");
 const promoService = require("./promo.service");
@@ -125,18 +127,47 @@ const initiateClassFeePayment = async (userId, applicationId, { providerKey, pro
   return { paymentUrl, amount, provider: provider.key };
 };
 
-// Tiền đã về nhưng lớp không nhận được (trả trùng, hoặc đơn không còn hiệu lực) → admin phải hoàn tiền.
-const notifyRefundNeeded = async (payment, classCode, { session }) => {
+// Báo mọi admin có giao dịch phải hoàn tiền cho gia sư.
+const notifyRefundNeeded = async (payment, classCode, reason, { session }) => {
   const admins = await userRepository.findAllByRole(ROLES.ADMIN);
   for (const admin of admins) {
     await outboxService.enqueueNotification({
       dedupeKey: `payment:${payment._id}:refund:${admin._id}`,
       userId: admin._id,
       type: NOTIFICATION_TYPES.CLASS_FEE_PAYMENT_FAILED,
-      message: `Cần hoàn tiền giao dịch ${payment.txnRef} (${payment.amount.toLocaleString("vi-VN")}đ) của lớp ${classCode}: lớp đã được đóng phí trước đó hoặc đơn không còn hiệu lực.`,
+      message: `Cần hoàn tiền giao dịch ${payment.txnRef} (${payment.amount.toLocaleString("vi-VN")}đ) của lớp ${classCode}: ${reason}.`,
       audience: NOTIFICATION_AUDIENCE.ADMIN,
     }, { session });
   }
+};
+
+// Gia sư rời lớp đã đóng cọc: học chưa đủ 25% số buổi tháng đầu → ghi nợ hoàn cọc; ngược lại học viên
+// phải trả học phí theo số buổi đã học. Trả về phần ghi chú nối vào thông báo cho từng bên.
+const settleDeposit = async (application, { session }) => {
+  if (!application.feePaid) return { tutorNote: "", posterNote: "" };
+
+  const classItem = application.classId;
+  const monthlySessions = classItem.sessionsPerWeek * ATTENDANCE_LIMITS.WEEKS_PER_PERIOD;
+  const validSessions = await attendanceRepository.countValidSessionsByClassId(classItem._id, {
+    session,
+    tutorId: application.tutorId._id,
+  });
+  const progress = `${validSessions}/${monthlySessions} buổi của tháng đầu`;
+
+  if (!isDepositRefundable(validSessions, monthlySessions)) {
+    return {
+      tutorNote: ` Lớp đã học ${progress} (từ 25%) nên tiền cọc không được hoàn; học viên thanh toán học phí cho bạn theo số buổi đã học.`,
+      posterNote: ` Lớp đã học ${progress} (từ 25%), theo hợp đồng bạn cần thanh toán đủ học phí cho gia sư theo số buổi đã học.`,
+    };
+  }
+
+  const payment = await paymentRepository.markRefundDue({ applicationId: application._id }, { session });
+  if (!payment) return { tutorNote: "", posterNote: "" };
+  await notifyRefundNeeded(payment, classItem.classCode, `lớp dừng khi mới học ${progress} (chưa đủ 25%)`, { session });
+  return {
+    tutorNote: ` Lớp mới học ${progress} (chưa đủ 25%) nên bạn được hoàn tiền cọc ${payment.amount.toLocaleString("vi-VN")}đ, admin sẽ liên hệ để chuyển tiền.`,
+    posterNote: "",
+  };
 };
 
 // Xử lý kết quả cổng báo về (redirect của người dùng hoặc IPN, có thể tới nhiều lần, thứ tự bất kỳ).
@@ -188,7 +219,14 @@ const handleReturn = async (providerKey, query) => {
         posterId = period.posterId;
         message = `Bạn đã chuyển tiền phí nhận lớp cho mã lớp ${classCode} thành công. Xem chi tiết trong "Hóa đơn thanh toán".`;
       } else {
-        await notifyRefundNeeded(payment, classCode, { session });
+        // Tiền đã về nhưng lớp không nhận được (trả trùng, hoặc đơn không còn hiệu lực).
+        await paymentRepository.markRefundDue({ _id: payment._id }, { session });
+        await notifyRefundNeeded(
+          payment,
+          classCode,
+          "lớp đã được đóng phí trước đó hoặc đơn không còn hiệu lực",
+          { session },
+        );
         message = `Đã nhận tiền cho mã lớp ${classCode}, nhưng lớp đã được đóng phí trước đó hoặc đơn không còn hiệu lực. Admin sẽ liên hệ hoàn tiền cho bạn.`;
       }
     }
@@ -224,6 +262,7 @@ const getMyPayments = async (userId, query = {}) => {
 module.exports = {
   getAvailableProviders,
   initiateClassFeePayment,
+  settleDeposit,
   handleReturn,
   getMyPayments,
 };
