@@ -194,7 +194,7 @@ const MESSAGE = {
     "Ngày bắt đầu buổi học phải cách hôm nay ít nhất 2 ngày (không nhận hôm nay hoặc ngày mai).",
   CLASS_UPDATE_SUCCESS: "Cập nhật bài đăng thành công",
   CLASS_DELETE_SUCCESS: "Đã xóa bài đăng",
-  CLASS_COMPLETE_SUCCESS: "Đã xác nhận hoàn thành lớp",
+  CLASS_COMPLETE_SUCCESS: "Đã ghi nhận xác nhận kết thúc lớp của bạn",
   CLASS_TRASH_SUCCESS: "Đã chuyển bài đăng vào thùng rác",
   CLASS_EDIT_FORBIDDEN: "Bạn không có quyền sửa bài đăng này.",
   CLASS_EDIT_INVITE_PENDING: "Gia sư được mời chưa trả lời nên chưa thể sửa bài đăng.",

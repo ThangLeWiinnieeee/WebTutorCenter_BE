@@ -318,6 +318,7 @@ const reopenClass = async (application, { session, posterNote = "" }) => {
       requestedTutorId: null,
       completedByPoster: false,
       completedByTutor: false,
+      earlyEndReason: null,
       completedAt: null,
       ...(keepsDate ? {} : { startDate, selectionReminderSentAt: null }),
     },

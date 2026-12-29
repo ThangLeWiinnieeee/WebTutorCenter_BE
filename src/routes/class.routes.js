@@ -12,6 +12,7 @@ const {
   paginationQuerySchema,
   applicationListQuerySchema,
   cancelApplicationSchema,
+  completeClassSchema,
   declineInvitationSchema,
   validateBody,
   validateQuery,
@@ -95,7 +96,7 @@ router.get(
 );
 router.get("/my-posts", authMiddleware, validateQuery(paginationQuerySchema), classController.getMyPosts);
 // Người đăng / gia sư xác nhận hoàn thành lớp (service tự phân quyền theo người gọi)
-router.post("/:id/complete", authMiddleware, validateObjectIdParams("id"), classController.completeClass);
+router.post("/:id/complete", authMiddleware, validateObjectIdParams("id"), validateBody(completeClassSchema), classController.completeClass);
 // Chủ bài đăng sửa / xóa bài của mình (service tự kiểm tra quyền sở hữu + ràng buộc)
 router.put(
   "/:id",

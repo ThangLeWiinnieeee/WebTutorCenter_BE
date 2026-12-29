@@ -19,7 +19,8 @@ const settle = async (t, validSessions, feePaid = true) => {
     amount: 250000,
   })).mock;
   const notes = await paymentService.settleDeposit(
-    { _id: "app-1", feePaid, tutorId: { _id: "tutor-1" }, classId: { _id: "cls-1", classCode: "LOP1", sessionsPerWeek: 2 } },
+    { _id: "app-1", feePaid, tutorId: { _id: "tutor-1" } },
+    { _id: "cls-1", classCode: "LOP1", sessionsPerWeek: 2 },
     { session: {} },
   );
   return { ...notes, marked: marked.callCount(), notices: notices.callCount() };
@@ -29,18 +30,18 @@ test("tiền cọc = 25% học phí tháng đầu", () => {
   assert.equal(computeClassFee(1_000_000), 250_000);
 });
 
-test("học chưa đủ 25%: ghi nợ hoàn cọc và báo admin", async (t) => {
-  const result = await settle(t, 1);
+test("học đúng 25%: ghi nợ hoàn cọc và báo admin", async (t) => {
+  const result = await settle(t, 2);
   assert.equal(result.marked, 1);
   assert.equal(result.notices, 1);
   assert.match(result.tutorNote, /hoàn tiền cọc 250\.000đ/);
   assert.equal(result.posterNote, "");
 });
 
-test("học đủ 25%: không hoàn cọc, học viên trả theo số buổi", async (t) => {
-  const result = await settle(t, 2);
+test("học quá 25%: không hoàn cọc, học viên trả theo số buổi", async (t) => {
+  const result = await settle(t, 3);
   assert.equal(result.marked, 0);
-  assert.match(result.posterNote, /2\/8 buổi.*số buổi đã học/);
+  assert.match(result.posterNote, /3\/8 buổi.*số buổi đã học/);
 });
 
 test("chưa đóng cọc: không có gì để hoàn", async (t) => {

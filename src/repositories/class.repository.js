@@ -164,10 +164,10 @@ const guardMatched = async (id, { session } = {}) => {
   ).lean();
 };
 
-const confirmCompletionBy = async (id, field, { session } = {}) => {
+const confirmCompletionBy = async (id, field, { session, earlyEndReason } = {}) => {
   return ClassModel.findOneAndUpdate(
     { _id: id, status: CLASS_STATUS.MATCHED, [field]: { $ne: true }, ...NOT_DELETED },
-    { $set: { [field]: true } },
+    { $set: { [field]: true, ...(earlyEndReason && { earlyEndReason }) } },
     { new: true, session },
   ).lean();
 };

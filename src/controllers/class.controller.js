@@ -2,6 +2,7 @@ const classService = require("../services/class.service");
 const { successResponse } = require("../utils/response");
 const HTTP_STATUS = require("../constants/status");
 const MESSAGE = require("../constants/message");
+const ROLES = require("../constants/role");
 
 // Báo giá học phí cho lớp dựa trên tham số đầu vào
 const quoteClass = async (req, res, next) => {
@@ -125,7 +126,10 @@ const deleteClass = async (req, res, next) => {
 // Xác nhận hoàn thành lớp
 const completeClass = async (req, res, next) => {
   try {
-    const classItem = await classService.confirmClassCompletion(req.user.id, req.params.id);
+    const classItem = await classService.confirmClassCompletion(req.user.id, req.params.id, {
+      reason: req.body.reason,
+      isAdmin: req.user.role === ROLES.ADMIN,
+    });
     return successResponse(res, {
       message: MESSAGE.CLASS_COMPLETE_SUCCESS,
       data: { classItem },

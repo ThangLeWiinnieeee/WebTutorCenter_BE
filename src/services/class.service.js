@@ -16,6 +16,7 @@ const MESSAGE = require("../constants/message");
 const subjectService = require("./subject.service");
 const classPricingRepository = require("../repositories/class.pricing.repository");
 const promoService = require("./promo.service");
+const paymentService = require("./payment.service");
 const tutorService = require("./tutor.service");
 const promoRepository = require("../repositories/promo.repository");
 const outboxService = require("./outbox.service");
@@ -280,6 +281,7 @@ const maskClassItem = async (classItem, user) => {
     const canView = await checkCanViewSensitiveDetails(item, user);
     if (!canView) {
       dto.contactPhone = null;
+      dto.earlyEndReason = null;
       dto.locationLabel = `${dto.districtName}, ${dto.provinceName}`;
     }
     maskedList.push(dto);
@@ -717,28 +719,13 @@ const getClassById = async (id, user) => {
 };
 
 // Người đăng / gia sư xác nhận đã hoàn thành lớp. Khi CẢ HAI xác nhận → lớp completed + tặng mã cho cả hai.
-const confirmClassCompletion = async (userId, classId) => {
-  const classItem = await classRepository.findById(classId);
-  if (!classItem) throw new AppError(MESSAGE.CLASS_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
-  if (classItem.status !== CLASS_STATUS.MATCHED) {
-    throw new AppError(MESSAGE.CLASS_COMPLETE_ONLY_MATCHED, HTTP_STATUS.BAD_REQUEST);
-  }
-
-  const isPoster = String(classItem.createdBy) === String(userId);
-  let approvedApp = null;
-  let isTutor = false;
-  if (!isPoster) {
-    approvedApp = await classApplicationRepository.findApprovedByClassId(classId);
-    const tutorUserId = approvedApp?.tutorId?.userId?._id ?? approvedApp?.tutorId?.userId;
-    isTutor = Boolean(approvedApp) && String(tutorUserId) === String(userId);
-  }
-  if (!isPoster && !isTutor) {
-    throw new AppError(MESSAGE.CLASS_COMPLETE_FORBIDDEN, HTTP_STATUS.FORBIDDEN);
-  }
-
+// Chưa đủ buổi: chỉ người đăng được xin kết thúc sớm (kèm lý do), gia sư đồng ý hoặc admin chốt thay
+// → completed, tất toán cọc theo hợp đồng và KHÔNG tặng mã.
+const confirmClassCompletion = async (userId, classId, { reason, isAdmin = false } = {}) => {
   await withTransaction(async (session) => {
     const freshClass = await classRepository.findById(classId, { session });
-    if (!freshClass || freshClass.status !== CLASS_STATUS.MATCHED) {
+    if (!freshClass) throw new AppError(MESSAGE.CLASS_NOT_FOUND, HTTP_STATUS.NOT_FOUND);
+    if (freshClass.status !== CLASS_STATUS.MATCHED) {
       throw new AppError(MESSAGE.CLASS_COMPLETE_ONLY_MATCHED, HTTP_STATUS.BAD_REQUEST);
     }
 
@@ -746,7 +733,8 @@ const confirmClassCompletion = async (userId, classId) => {
     const tutorUserId = freshApprovedApp?.tutorId?.userId?._id ?? freshApprovedApp?.tutorId?.userId;
     const actorIsPoster = String(freshClass.createdBy) === String(userId);
     const actorIsTutor = Boolean(freshApprovedApp) && String(tutorUserId) === String(userId);
-    if (!actorIsPoster && !actorIsTutor) {
+    const earlyEndRequested = Boolean(freshClass.completedByPoster && freshClass.earlyEndReason);
+    if (!actorIsPoster && !actorIsTutor && !(isAdmin && earlyEndRequested)) {
       throw new AppError(MESSAGE.CLASS_COMPLETE_FORBIDDEN, HTTP_STATUS.FORBIDDEN);
     }
 
@@ -765,7 +753,8 @@ const confirmClassCompletion = async (userId, classId) => {
       session,
       tutorId: freshApprovedApp.tutorId?._id,
     });
-    if (validSessions < requiredSessions) {
+    const isEarlyEnd = validSessions < requiredSessions;
+    if (isEarlyEnd && !(actorIsPoster ? reason : earlyEndRequested)) {
       throw new AppError(
         `${MESSAGE.CLASS_COMPLETE_NOT_ENOUGH_SESSIONS} (${validSessions}/${requiredSessions} buổi).`,
         HTTP_STATUS.UNPROCESSABLE_ENTITY,
@@ -773,17 +762,51 @@ const confirmClassCompletion = async (userId, classId) => {
     }
 
     const field = actorIsPoster ? "completedByPoster" : "completedByTutor";
-    const afterConfirmation =
-      (await classRepository.confirmCompletionBy(classId, field, { session })) || freshClass;
-    if (!afterConfirmation.completedByPoster || !afterConfirmation.completedByTutor) return;
+    const confirmed = await classRepository.confirmCompletionBy(classId, field, {
+      session,
+      earlyEndReason: isEarlyEnd && actorIsPoster ? reason : undefined,
+    });
+    const afterConfirmation = confirmed || freshClass;
+    const classLabel = `${freshClass.classCode} (Môn: ${freshClass.subject})`;
+    if (!afterConfirmation.completedByPoster || !afterConfirmation.completedByTutor) {
+      if (confirmed && isEarlyEnd) {
+        await outboxService.enqueueNotification({
+          dedupeKey: `class:${classId}:early-end-requested:${freshApprovedApp._id}`,
+          userId: tutorUserId,
+          type: NOTIFICATION_TYPES.CLASS_EARLY_END_REQUESTED,
+          message: `Học viên muốn kết thúc sớm lớp ${classLabel} khi đã học ${validSessions}/${requiredSessions} buổi. Lý do: ${reason}. Vui lòng kiểm tra điểm danh rồi xác nhận kết thúc; nếu không đồng ý, hãy liên hệ admin.`,
+        }, { session });
+      }
+      return;
+    }
 
     const completed = await classRepository.transitionStatus(
       classId,
       CLASS_STATUS.MATCHED,
-      { $set: { status: CLASS_STATUS.COMPLETED, completedAt: new Date() } },
+      {
+        $set: {
+          status: CLASS_STATUS.COMPLETED,
+          completedAt: new Date(),
+          // Xin kết thúc sớm nhưng đã học đủ buổi trước khi gia sư xác nhận → hoàn thành bình thường.
+          ...(!isEarlyEnd && { earlyEndReason: null }),
+        },
+      },
       { session },
     );
     if (!completed) return;
+
+    if (isEarlyEnd) {
+      const { tutorNote, posterNote } = await paymentService.settleDeposit(freshApprovedApp, freshClass, { session });
+      for (const [recipientId, note] of [[freshClass.createdBy, posterNote], [tutorUserId, tutorNote]]) {
+        await outboxService.enqueueNotification({
+          dedupeKey: `class:${classId}:ended-early:${recipientId}`,
+          userId: recipientId,
+          type: NOTIFICATION_TYPES.CLASS_ENDED_EARLY,
+          message: `Lớp ${classLabel} đã kết thúc sớm.${note}`,
+        }, { session });
+      }
+      return;
+    }
 
     const recipients = [freshClass.createdBy, tutorUserId].filter(Boolean);
     for (const recipientId of recipients) {
@@ -796,7 +819,7 @@ const confirmClassCompletion = async (userId, classId) => {
         dedupeKey: `class:${classId}:completed-reward:${recipientId}`,
         userId: recipientId,
         type: NOTIFICATION_TYPES.CLASS_COMPLETED_REWARD,
-        message: `Lớp ${freshClass.classCode} (Môn: ${freshClass.subject}) đã hoàn thành! Bạn nhận được mã giảm giá ${voucher.code} (giảm 10%, tối đa 200.000đ), hạn dùng đến ${expiry}. Xem trong "Kho mã giảm giá".`,
+        message: `Lớp ${classLabel} đã hoàn thành! Bạn nhận được mã giảm giá ${voucher.code} (giảm 10%, tối đa 200.000đ), hạn dùng đến ${expiry}. Xem trong "Kho mã giảm giá".`,
       }, { session });
     }
   });
