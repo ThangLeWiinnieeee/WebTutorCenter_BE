@@ -170,6 +170,7 @@ class ClassApplicationMapper {
           description: classItem.description,
           contactPhone: classItem.contactPhone,
           availabilitySlots: classItem.availabilitySlots ?? [],
+          earlyEndReason: classItem.earlyEndReason || null,
           provinceCode: classItem.provinceCode,
           districtCode: classItem.districtCode,
           locationLabel: classItem.locationLabel,

@@ -141,12 +141,11 @@ const notifyRefundNeeded = async (payment, classCode, reason, { session }) => {
   }
 };
 
-// Gia sư rời lớp đã đóng cọc: học chưa đủ 25% số buổi tháng đầu → ghi nợ hoàn cọc; ngược lại học viên
+// Lớp dừng khi gia sư đã đóng cọc: học tối đa 25% số buổi tháng đầu → ghi nợ hoàn cọc; ngược lại học viên
 // phải trả học phí theo số buổi đã học. Trả về phần ghi chú nối vào thông báo cho từng bên.
-const settleDeposit = async (application, { session }) => {
+const settleDeposit = async (application, classItem, { session }) => {
   if (!application.feePaid) return { tutorNote: "", posterNote: "" };
 
-  const classItem = application.classId;
   const monthlySessions = classItem.sessionsPerWeek * ATTENDANCE_LIMITS.WEEKS_PER_PERIOD;
   const validSessions = await attendanceRepository.countValidSessionsByClassId(classItem._id, {
     session,
@@ -156,16 +155,16 @@ const settleDeposit = async (application, { session }) => {
 
   if (!isDepositRefundable(validSessions, monthlySessions)) {
     return {
-      tutorNote: ` Lớp đã học ${progress} (từ 25%) nên tiền cọc không được hoàn; học viên thanh toán học phí cho bạn theo số buổi đã học.`,
-      posterNote: ` Lớp đã học ${progress} (từ 25%), theo hợp đồng bạn cần thanh toán đủ học phí cho gia sư theo số buổi đã học.`,
+      tutorNote: ` Lớp đã học ${progress} (hơn 25%) nên tiền cọc không được hoàn; học viên thanh toán học phí cho bạn theo số buổi đã học.`,
+      posterNote: ` Lớp đã học ${progress} (hơn 25%), theo hợp đồng bạn cần thanh toán đủ học phí cho gia sư theo số buổi đã học.`,
     };
   }
 
   const payment = await paymentRepository.markRefundDue({ applicationId: application._id }, { session });
   if (!payment) return { tutorNote: "", posterNote: "" };
-  await notifyRefundNeeded(payment, classItem.classCode, `lớp dừng khi mới học ${progress} (chưa đủ 25%)`, { session });
+  await notifyRefundNeeded(payment, classItem.classCode, `lớp dừng khi mới học ${progress} (không quá 25%)`, { session });
   return {
-    tutorNote: ` Lớp mới học ${progress} (chưa đủ 25%) nên bạn được hoàn tiền cọc ${payment.amount.toLocaleString("vi-VN")}đ, admin sẽ liên hệ để chuyển tiền.`,
+    tutorNote: ` Lớp mới học ${progress} (không quá 25%) nên bạn được hoàn tiền cọc ${payment.amount.toLocaleString("vi-VN")}đ, admin sẽ liên hệ để chuyển tiền.`,
     posterNote: "",
   };
 };

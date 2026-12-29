@@ -32,6 +32,7 @@ class ClassMapper {
       status: classItem.status || "open",
       completedByPoster: Boolean(classItem.completedByPoster),
       completedByTutor: Boolean(classItem.completedByTutor),
+      earlyEndReason: classItem.earlyEndReason || null,
       completedAt: classItem.completedAt || null,
       deletedAt: classItem.deletedAt || null,
       createdAt: classItem.createdAt,

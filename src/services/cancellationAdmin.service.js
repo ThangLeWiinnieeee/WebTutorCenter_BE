@@ -59,7 +59,7 @@ const approveCancellation = async (applicationId) => {
       throw new AppError(MESSAGE.CLASS_APPLICATION_CANCEL_NOT_REQUESTED, HTTP_STATUS.CONFLICT);
     }
 
-    const { tutorNote, posterNote } = await paymentService.settleDeposit(application, { session });
+    const { tutorNote, posterNote } = await paymentService.settleDeposit(application, classItem, { session });
     await classApplicationService.reopenClass(application, { session, posterNote });
     await outboxService.enqueueNotification({
       dedupeKey: `class-application:${applicationId}:cancellation-approved`,

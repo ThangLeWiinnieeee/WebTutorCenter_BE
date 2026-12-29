@@ -23,6 +23,9 @@ const NOTIFICATION_TYPES = {
   CLASS_SELECTION_REMINDER: "CLASS_SELECTION_REMINDER",
   // Hoàn thành lớp → tặng mã giảm giá (gửi cho cả người đăng và gia sư)
   CLASS_COMPLETED_REWARD: "CLASS_COMPLETED_REWARD",
+  // Học viên xin kết thúc lớp sớm (gửi cho gia sư) → lớp đã kết thúc sớm (gửi cho cả hai)
+  CLASS_EARLY_END_REQUESTED: "CLASS_EARLY_END_REQUESTED",
+  CLASS_ENDED_EARLY: "CLASS_ENDED_EARLY",
   // Gia sư nhận được đánh giá mới từ người đăng (sau khi lớp hoàn thành)
   REVIEW_RECEIVED: "REVIEW_RECEIVED",
   // Gửi cho người đăng (người viết đánh giá) khi gia sư phản hồi đánh giá của họ

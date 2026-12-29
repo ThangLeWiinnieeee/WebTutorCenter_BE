@@ -107,6 +107,16 @@ const cancelApplicationSchema = Joi.object({
   }),
 });
 
+// Xác nhận kết thúc lớp — lý do chỉ bắt buộc khi học viên kết thúc sớm (service kiểm tra số buổi).
+// Tối đa 200 ký tự vì lý do nằm trong thông báo gửi gia sư (giới hạn 500).
+const completeClassSchema = Joi.object({
+  reason: Joi.string().trim().min(5).max(200).messages({
+    "string.empty": "Vui lòng nhập lý do kết thúc sớm",
+    "string.min": "Lý do kết thúc sớm phải có ít nhất 5 ký tự",
+    "string.max": "Lý do kết thúc sớm không được vượt quá 200 ký tự",
+  }),
+});
+
 // Gia sư từ chối lời mời — bắt buộc nêu lý do
 const declineInvitationSchema = Joi.object({
   reason: Joi.string().trim().min(5).max(500).required().messages({
@@ -127,6 +137,7 @@ module.exports = {
   paginationQuerySchema,
   applicationListQuerySchema,
   cancelApplicationSchema,
+  completeClassSchema,
   declineInvitationSchema,
   validateBody,
   validateQuery,

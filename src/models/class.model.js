@@ -180,6 +180,11 @@ const classSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // Lý do học viên xin kết thúc khi chưa đủ số buổi (null = hoàn thành bình thường)
+    earlyEndReason: {
+      type: String,
+      default: null,
+    },
     completedAt: {
       type: Date,
       default: null,
